@@ -70,8 +70,8 @@ function save() {
 }
 function load() {
   const raw = localStorage.getItem(LS_KEY);
-  if (raw) { try { S = JSON.parse(raw); return; } catch (e) { /* 損毀則重建 */ } }
-  S = seed(); save();
+  if (raw) { try { S = JSON.parse(raw); ensureNotifyState(); return; } catch (e) { /* 損毀則重建 */ } }
+  S = seed(); ensureNotifyState(); seedStaffMsgs(); save();
 }
 
 const getCase = id => S.cases.find(c => c.id === id);
@@ -335,6 +335,7 @@ function advance(c) {
     closed: `${c.pet.name}已平安回家，謝謝您的信任。紀念頁會一直為牠保留。`,
   }[next];
   if (msg) notify(c, msg);
+  onStageEnter(c);
 }
 
 function newCase(p = {}) {

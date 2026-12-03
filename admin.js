@@ -6,7 +6,7 @@ const A = {}; // 所有按鈕動作
 const UI = { boardQ: '', week: null, day: null, month: null };
 
 function adminShell(active, inner) {
-  const nav = [['dash', '📊 總覽'], ['board', '🗂 案件看板'], ['new', '➕ 新增諮詢'], ['calendar', '📅 行事曆與派工'], ['customers', '👥 客戶與寵物'], ['catalog', '💐 方案與加購品'], ['reports', '📈 營運報表'], ['settings', '⚙️ 班表與設定']];
+  const nav = [['dash', '📊 總覽'], ['board', '🗂 案件看板'], ['new', '➕ 新增諮詢'], ['calendar', '📅 行事曆與派工'], ['line', '📱 員工 LINE 通知'],['customers', '👥 客戶與寵物'], ['catalog', '💐 方案與加購品'], ['reports', '📈 營運報表'], ['settings', '⚙️ 班表與設定']];
   return `<div class="layout"><aside class="side">${nav.map(([k, l]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${l}</a>`).join('')}
     <div class="side-foot">原型：資料只存在這個瀏覽器</div></aside><main class="main">${inner}</main></div>`;
 }
@@ -201,7 +201,7 @@ function viewCase(id) {
       </div>
     </div>`);
 }
-A.setOwner = (id, v) => { const c = getCase(id); c.owners[c.status] = v; addLog(c, `負責人改為 ${staffName(v)}`); save(); render(); };
+A.setOwner = (id, v) => { const c = getCase(id); c.owners[c.status] = v; addLog(c, `負責人改為 ${staffName(v)}`); onOwnerChange(c, v); save(); render(); };
 A.advance = id => { const c = getCase(id); if (!checklist(c).every(x => x.ok)) return; advance(c); save(); toast(`已進入：${stage(c.status).name}`); render(); };
 A.delCase = id => { if (!confirm('確定刪除這筆潛客？')) return; S.cases = S.cases.filter(c => c.id !== id); save(); location.hash = '#/board'; };
 A.showLabel = id => {
@@ -359,13 +359,14 @@ A.dispatch = id => {
   const mates = routeMates(c);
   addLog(c, `自動派單：${date} ${PICKUP_SLOTS[slot].name} → ${d.name}${mates.length ? `（與 ${mates.map(m => m.pet.name).join('、')} 併車）` : ''}`);
   notify(c, `已安排 ${date} ${PICKUP_SLOTS[slot].name}前往接${c.pet.name}，司機 ${d.name} 出發前會先來電。`);
+  onPickupDispatched(c);
   save(); render();
 };
-A.setDriver = (id, v) => { const c = getCase(id); if (!v) return; const date = $('#puDate').value, slot = $('#puSlot').value; c.pickup = { date, slot, address: $('#puAddr').value.trim(), driverId: v }; c.owners.s2 = v; addLog(c, `手動指派司機 ${staffName(v)}`); save(); render(); };
+A.setDriver = (id, v) => { const c = getCase(id); if (!v) return; const date = $('#puDate').value, slot = $('#puSlot').value; c.pickup = { date, slot, address: $('#puAddr').value.trim(), driverId: v }; c.owners.s2 = v; addLog(c, `手動指派司機 ${staffName(v)}`); onPickupDispatched(c); save(); render(); };
 A.pickupDone = id => { const c = getCase(id); c.pickup.doneAt = nowDT(); addLog(c, '完成接體'); save(); render(); };
 A.freezerIn = id => {
   const c = getCase(id); const scan = $('#fzScan').value;
-  if (!verifyScan(c, scan)) { toast('❌ 條碼不符！請確認是否為本案件的遺體袋'); addLog(c, `入櫃掃碼失敗（輸入：${scan || '空白'}）`); save(); return; }
+  if (!verifyScan(c, scan)) { toast('❌ 條碼不符！請確認是否為本案件的遺體袋'); addLog(c, `入櫃掃碼失敗（輸入：${scan || '空白'}）`); onScanMismatch(c, '入冰櫃', scan); save(); return; }
   c.freezer = { slot: +$('#fzSlot').value, inAt: nowDT() }; addLog(c, `掃碼核對成功，入冰櫃 ${pad(c.freezer.slot)} 號`); save(); render();
 };
 
@@ -428,6 +429,7 @@ A.lockCer = id => {
     else { c.groom = null; toast('⚠️ 找不到可派的美容師，請至班表調整'); }
   }
   notify(c, `${c.pet.name}的告別式已安排在 ${nice(start)}，地點 ${resource(hallId).name}。`);
+  onCeremonyLocked(c);
   save(); render();
 };
 A.cerCheck = (id, k, v) => { const c = getCase(id); c.ceremony.checklist ??= {}; c.ceremony.checklist[k] = v; addLog(c, `${v ? '完成' : '取消'}檢核：${CHECK_ITEMS[k]}`); save(); render(); };
@@ -484,11 +486,11 @@ A.lockAqua = id => {
   else { const st = autoStaff('水化技師', start, end, c.id, 'aqua'); if (st) tid = st.id; else errs.push('此時段沒有可派的水化技師'); }
   if (errs.length) { $('#aqMsg').innerHTML = `<div class="errbox">❌ 撞期，無法鎖定：<br>${errs.map(esc).join('<br>')}</div>`; return; }
   c.aqua = { machineId: mid, start, techId: tid }; c.owners.s4 = tid;
-  addLog(c, `鎖定 ${resource(mid).name} ${nice(start)}・技師 ${staffName(tid)}`); save(); render();
+  addLog(c, `鎖定 ${resource(mid).name} ${nice(start)}・技師 ${staffName(tid)}`); onAquaLocked(c); save(); render();
 };
 A.aquaStart = id => {
   const c = getCase(id); const scan = $('#aqScan').value;
-  if (!verifyScan(c, scan)) { toast('❌ 條碼不符！禁止開始水化'); addLog(c, `水化前掃碼失敗（輸入：${scan || '空白'}）`); save(); return; }
+  if (!verifyScan(c, scan)) { toast('❌ 條碼不符！禁止開始水化'); addLog(c, `水化前掃碼失敗（輸入：${scan || '空白'}）`); onScanMismatch(c, '水化前', scan); save(); return; }
   c.aqua.startedAt = nowDT(); if (c.freezer && !c.freezer.outAt) c.freezer.outAt = nowDT();
   addLog(c, `掃碼核對成功，${resource(c.aqua.machineId).name} 開始水化；出冰櫃（共 ${freezerDays(c)} 天）`); save(); render();
 };
@@ -522,7 +524,7 @@ A.retDispatch = id => {
   const st = autoStaff('司機', start, fmtDT(addMin(parseDT(start), DUR.ret)), c.id, 'ret');
   if (!st) return toast('此時段沒有可派的司機');
   c.ret = { method: '司機送回', start, driverId: st.id }; addLog(c, `返家派車 ${nice(start)} → ${st.name}`);
-  notify(c, `將於 ${nice(start)} 由 ${st.name} 送${c.pet.name}回家。`); save(); render();
+  notify(c, `將於 ${nice(start)} 由 ${st.name} 送${c.pet.name}回家。`); onReturnDispatched(c); save(); render();
 };
 A.sign = id => { const c = getCase(id); c.sign = { at: nowDT(), by: $('#signer').value.trim() || c.customer.name }; addLog(c, `飼主簽收（${c.sign.by}）`); save(); render(); };
 
@@ -582,7 +584,7 @@ function viewCustomers() {
 A.exportCSV = () => {
   const rows = [['案件編號', '狀態', '建立', '結案', '來源', '飼主', '電話', '寵物', '種類', '體重', '方案', '總額', '已收', '特約醫院', '分潤']];
   S.cases.forEach(c => rows.push([c.no, stage(c.status).name, c.createdAt, c.closedAt || '', c.source, c.customer.name, c.customer.phone, c.pet.name, c.pet.species, c.pet.weight, plan(c.planId)?.name || '', billTotal(c), paid(c), hospital(c.hospitalId)?.name || '', c.share?.amount || '']));
-  const csv = '﻿' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+  const csv = '' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `cases-${today()}.csv`; a.click();
 };
 
@@ -673,3 +675,64 @@ function viewSettings() {
 }
 A.toggleDay = (i, d, on) => { const s = S.staff[i]; s.days = on ? [...new Set([...s.days, d])] : s.days.filter(x => x !== d); save(); };
 A.addStaff = () => { S.staff.push({ id: 'u' + uid(), name: '新員工', role: '司機', days: [1, 2, 3, 4, 5] }); save(); render(); };
+
+/* ---------- 員工 LINE 通知（模擬手機收件匣＋排程） ---------- */
+function viewLine(sel) {
+  sel = sel && staff(sel) ? sel : S.actorId;
+  const st = staff(sel);
+  const list = S.staff.map(s => ({ s, un: staffUnread(s.id), pend: S.staffMsgs.filter(m => m.to === s.id && m.needAck && !m.ackAt).length }));
+  let changed = false;
+  S.staffMsgs.forEach(m => { if (m.to === sel && !m.readAt) { m.readAt = nowDT(); changed = true; } });
+  if (changed) save();
+  const msgs = S.staffMsgs.filter(m => m.to === sel).sort((a, b) => a.at.localeCompare(b.at));
+  const stats = monthlyPushStats();
+  const link = t => esc(t).replace(/https?:\/\/\S+/g, u => `<a href="${u}" target="_blank" rel="noopener">${u.length > 40 ? u.slice(0, 40) + '…' : u}</a>`);
+  const btn = (m, a) => {
+    const c = m.caseId && getCase(m.caseId);
+    if (a === 'open') return c ? `<a class="lbtn" href="#/case/${c.id}">開啟案件</a>` : '';
+    if (a === 'ack') return m.ackAt ? '' : `<button class="lbtn" onclick="A.lineAck('${m.id}')">收到</button>`;
+    const q = QUICK[a]; if (!q || !c) return '';
+    return q.ok(c) ? `<button class="lbtn primary" onclick="A.lineQuick('${m.id}','${a}')">${q.label}</button>` : `<button class="lbtn" disabled>${q.label.replace('✓ ', '')}・已完成</button>`;
+  };
+  const card = m => `<div class="lmsg k-${m.kind}"><div class="lt">${NOTIFY_KIND[m.kind]}</div><div class="lh">${esc(m.title)}</div>${m.body ? `<div class="lb">${link(m.body)}</div>` : ''}
+    <div class="lbtns">${m.actions.map(a => btn(m, a)).join('')}</div>
+    <div class="lw">${nice(m.at).slice(5)}${m.needAck ? (m.ackAt ? `・已回覆收到 ${hm(m.ackAt)}` : '・<b>尚未回覆</b>') : ''}${m.escalatedAt ? '・已上報店長' : ''}</div></div>`;
+  return adminShell('line', `
+    <div class="page-head"><div><h1>員工 LINE 通知</h1><div class="muted">模擬系統推播到每位員工的 LINE。任務類訊息要按「收到」，超過 ${S.escalateMin} 分鐘沒回應會自動上報店長</div></div></div>
+    <div class="line-wrap">
+      <div class="card staff-list"><h3>員工</h3>${list.map(x => `<a href="#/line/${x.s.id}" class="${x.s.id === sel ? 'on' : ''}"><span>${esc(x.s.name)}<span class="muted small">　${x.s.role}</span></span><span class="sp"></span>${x.un ? `<span class="badge red">${x.un} 未讀</span>` : ''}${x.pend ? `<span class="badge amber">${x.pend} 待回覆</span>` : ''}</a>`).join('')}</div>
+      <div class="phone"><div class="ph-head"><div><b>安息水化・工作通知</b><div class="small">${esc(S.channel)}・${esc(st.name)} 的手機</div></div></div>
+        <div class="ph-body" id="phBody">${msgs.map(card).join('') || '<div class="empty small">還沒有收到通知</div>'}</div></div>
+      <div>
+        <div class="card"><h3>⏱ 自動排程（模擬後端 cron）</h3>
+          <table><tr><th>排程</th><th>頻率</th><th>上次執行</th><th></th></tr>
+          ${Object.entries(JOBS).map(([k, j]) => `<tr><td>${j.name}</td><td class="small">${j.when}</td><td class="small">${S.jobs[k] ? `${nice(S.jobs[k].at).slice(5)}<br>發出 ${S.jobs[k].n} 則` : '—'}</td><td><button class="btn sec sm" onclick="A.runJob('${k}')">立即執行</button></td></tr>`).join('')}</table>
+          <p class="small muted">開著這個頁面時，每分鐘會自動跑「提醒／逾期／上報」；「明日行程」只在 20:00 之後自動發。同一件事不會重複推播。</p>
+          <div class="row"><span class="small">未回應上報門檻</span><select onchange="S.escalateMin=+this.value;save();render()">${[30, 15, 5, 1].map(v => opt(v, v + ' 分鐘' + (v === 1 ? '（示範用）' : ''), S.escalateMin)).join('')}</select></div>
+        </div>
+        <div class="card"><h3>📊 推播量與費用估算</h3>
+          <div class="row" style="margin-bottom:8px"><span class="small">通道</span><select onchange="S.channel=this.value;save();render()">${['LINE 官方帳號', 'LINE WORKS'].map(v => opt(v, v, S.channel)).join('')}</select></div>
+          <div>本月已推播 <b>${stats.n}</b> 則，照目前速度整月約 <b>${stats.projected}</b> 則。</div>
+          ${S.channel === 'LINE 官方帳號'
+            ? `<div class="infobox">建議方案：<b>${stats.plan.name}</b>${stats.plan.fee ? `（NT$${stats.plan.fee.toLocaleString()}／月，未稅，${stats.plan.quota.toLocaleString()} 則）` : `（免費，${stats.plan.quota} 則）`}<br><span class="small">主動推播按收件人數計則，回覆訊息不計。費率為 2026-11-01 起的台灣方案。</span></div>`
+            : `<div class="infobox">LINE WORKS 依「人數 × 月費」計費，不按則數；台灣價格未公開，需向代理商詢價。員工需另裝 LINE WORKS App。</div>`}
+        </div>
+        <div class="card"><h3>📅 個人行事曆</h3>
+          <p class="small muted">每個派工都會同步到員工手機的行事曆，開始前 1 小時跳提醒。正式版提供每人專屬的訂閱網址，加入一次之後自動更新；原型先用下載檔示範。</p>
+          <button class="btn sec" onclick="A.ics('${sel}')">下載 ${esc(st.name)} 的行事曆（.ics）</button>
+        </div>
+      </div>
+    </div>`);
+}
+A.lineAck = mid => { const m = S.staffMsgs.find(x => x.id === mid); m.ackAt = nowDT(); m.readAt ||= m.ackAt; const c = m.caseId && getCase(m.caseId); if (c && m.kind === 'task') addLog(c, `${staffName(m.to)} 在 LINE 回覆「收到」：${m.title}`, staffName(m.to)); save(); render(); };
+A.lineQuick = (mid, a) => {
+  const m = S.staffMsgs.find(x => x.id === mid); const c = getCase(m.caseId); if (!QUICK[a].ok(c)) return;
+  const prev = S.actorId; S.actorId = m.to; QUICK[a].run(c); S.actorId = prev;
+  m.ackAt ||= nowDT(); save(); render(); toast(`${staffName(m.to)}：${QUICK[a].label}（已回寫系統）`);
+};
+A.runJob = k => { const n = runJob(k); save(); render(); toast(`${JOBS[k].name}：發出 ${n} 則`); };
+A.ics = id => {
+  const { text, count } = icsFor(id);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/calendar' })); a.download = `${staff(id).name}-工作行程.ics`; a.click();
+  toast(`已匯出 ${count} 個行程`);
+};

@@ -49,7 +49,7 @@ P.submit = () => {
     customer: { name: f.cname.value.trim(), phone: f.phone.value.trim(), line: f.line.value.trim(), address: f.address.value.trim() },
     pet: { name: f.pname.value.trim(), species: f.species.value, breed: '', weight: +f.weight.value || 0, passed: today() } });
   addLog(c, `官網表單進線（${f.intent.value === 'book' ? '需盡快接體' : '先了解方案'}）`, '飼主');
-  S.cases.push(c); save();
+  S.cases.push(c); onNewLead(c); save();
   f.reset();
   $('#pDone').innerHTML = `<div class="okbox" style="margin-top:12px">已收到 ${esc(c.pet.name)} 的資料，專人將盡快與您聯繫。（後台「潛客名單」已出現這筆）</div>`;
 };
@@ -109,7 +109,7 @@ function pStatusLine(c) {
   if (s === 'closed') return '・已平安回家';
   return '';
 }
-P.boneOk = id => { const c = getCase(id); c.bone.confirmedAt = nowDT(); addLog(c, '飼主於進度頁線上確認骨骼', '飼主'); save(); render(); toast('謝謝您，我們會細心完成後續'); };
+P.boneOk = id => { const c = getCase(id); c.bone.confirmedAt = nowDT(); addLog(c, '飼主於進度頁線上確認骨骼', '飼主'); onOwnerAction(c, '飼主已在線上確認骨骼，可以進行清洗排列與磨粉入罐。'); save(); render(); toast('謝謝您，我們會細心完成後續'); };
 P.buy = (id, aid) => {
   const a = addon(aid);
   openModal(`<h2>${a.icon || ''} ${esc(a.name)}</h2><p>${money(a.price)}・${a.cat === '紙紮代燒' ? '將由專人於水化前代為焚化，並拍照回傳' : a.cat === '紀念品' ? '製作完成後隨骨灰一同返家' : '由現場人員為您完成'}</p>
@@ -124,6 +124,7 @@ P.pay = (id, aid) => {
   addLog(c, `飼主於祝福商城購買「${a.name}」${msg ? '，留言：' + msg : ''}`, '飼主');
   if (msg) c.memorial.messages.push({ name: c.customer.name || '家人', text: msg, at: nowDT() });
   notify(c, `已收到您為${c.pet.name}送出的「${a.name}」，電子發票 ${inv.no} 已開立。`);
+  onOwnerAction(c, `飼主在祝福商城購買「${a.name}」${a.cat === '紙紮代燒' ? '，請於水化前代燒並拍照回傳' : a.cat === '紀念品' ? '，已開立委外需求' : ''}${msg ? `\n留言：${msg}` : ''}`);
   save(); closeModal(); render(); toast('已送出心意');
 };
 
@@ -150,9 +151,16 @@ function render() {
   document.body.dataset.mode = portal ? 'portal' : 'admin';
   let html;
   if (portal) html = ({ home: pHome, consult: pConsult, track: pTrack, case: () => pCase(cc), memorial: () => pMemorial(cc) }[b] || pHome)();
-  else html = ({ dash: viewDash, board: viewBoard, new: viewNew, case: () => viewCase(b), calendar: viewCalendar, customers: viewCustomers, catalog: viewCatalog, reports: viewReports, settings: viewSettings }[a] || viewDash)();
+  else html = ({ dash: viewDash, board: viewBoard, new: viewNew, case: () => viewCase(b), calendar: viewCalendar, customers: viewCustomers, catalog: viewCatalog, reports: viewReports, settings: viewSettings, line: () => viewLine(b) }[a] || viewDash)();
   $('#app').innerHTML = html;
   $('#actor').innerHTML = S.staff.map(s => opt(s.id, `${s.name}（${s.role}）`, S.actorId)).join('');
+  updateBell();
+  const pb = $('#phBody'); if (pb) pb.scrollTop = pb.scrollHeight;
+}
+function updateBell() {
+  const un = staffUnread(S.actorId);
+  $('#bell').innerHTML = `🔔${un ? `<span>${un}</span>` : ''}`;
+  $('#bell').title = `${actor().name} 的 LINE 通知（${un} 則未讀）`;
 }
 let lastHash = '';
 window.addEventListener('hashchange', () => { closeModal(); render(); if (location.hash.split('/')[1] !== lastHash.split('/')[1] || location.hash.includes('/case/')) window.scrollTo(0, 0); lastHash = location.hash; });
@@ -161,5 +169,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#actor').onchange = e => { S.actorId = e.target.value; save(); render(); toast('已切換操作者：' + actor().name); };
   $('#resetBtn').onclick = () => { if (!confirm('清除目前所有資料並重新產生示範案件？')) return; localStorage.removeItem(LS_KEY); load(); location.hash = '#/dash'; render(); toast('已重置示範資料'); };
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+  autoScheduler(); save();
   render();
+  setInterval(autoScheduler, 60000);
 });
