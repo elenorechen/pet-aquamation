@@ -1,0 +1,512 @@
+/* =========================================================
+   寵物水化營運系統 — 原型核心：資料模型、商業規則、共用工具
+   資料存在 localStorage（單一瀏覽器），正式版需改為後端資料庫
+   ========================================================= */
+'use strict';
+const LS_KEY = 'aqua-ops-v1';
+
+/* ---------- 共用工具 ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n, l = 2) => String(n).padStart(l, '0');
+const fmtDate = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const fmtDT = d => `${fmtDate(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const parseDate = s => { const [y, m, d] = s.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
+const parseDT = s => { const d = parseDate(s); const t = (s.split('T')[1] || '00:00').split(':').map(Number); d.setHours(t[0], t[1] || 0, 0, 0); return d; };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const addMin = (d, n) => new Date(d.getTime() + n * 60000);
+const today = () => fmtDate(new Date());
+const nowDT = () => fmtDT(new Date());
+const dayOffset = n => fmtDate(addDays(new Date(), n));
+const nice = s => s ? s.replace('T', ' ') : '—';
+const hm = s => s ? s.slice(11, 16) : '';
+const money = n => 'NT$ ' + Math.round(n || 0).toLocaleString();
+const uid = () => Math.random().toString(36).slice(2, 9);
+const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 86400000);
+const WD = ['日', '一', '二', '三', '四', '五', '六'];
+const dowLabel = s => '週' + WD[parseDate(s).getDay()];
+const overlap = (aS, aE, bS, bE) => aS < bE && bS < aE;
+const getP = (o, p) => p.split('.').reduce((a, k) => a?.[k], o);
+const setP = (o, p, v) => { const ks = p.split('.'); let t = o; ks.slice(0, -1).forEach(k => { t[k] ??= {}; t = t[k]; }); t[ks.at(-1)] = v; };
+
+function toast(msg) { const d = document.createElement('div'); d.textContent = msg; $('#toast').appendChild(d); setTimeout(() => d.remove(), 2600); }
+function openModal(html) { $('#modalBody').innerHTML = html; $('#modal').classList.remove('hidden'); }
+function closeModal() { $('#modal').classList.add('hidden'); }
+
+/* ---------- 流程定義（對應架構圖五大階段） ---------- */
+const STAGES = [
+  { key: 'lead', name: '潛客名單', short: '潛客', role: '客服', c: 'var(--lead)' },
+  { key: 's1', name: '1. 諮詢與建檔', short: '諮詢建檔', role: '客服', c: 'var(--s1)' },
+  { key: 's2', name: '2. 接體與冰存', short: '接體冰存', role: '司機', c: 'var(--s2)' },
+  { key: 's3', name: '3. 美容、儀式與收費', short: '美容儀式收費', role: '禮儀師', c: 'var(--s3)' },
+  { key: 's4', name: '4. 水化與撿骨', short: '水化撿骨', role: '水化技師', c: 'var(--s4)' },
+  { key: 's5', name: '5. 精工、返家與結案', short: '精工返家', role: '精工', c: 'var(--s5)' },
+  { key: 'closed', name: '已結案', short: '結案', role: null, c: 'var(--closed)' },
+];
+const ORDER = STAGES.map(s => s.key);
+const stage = k => STAGES.find(s => s.key === k);
+const stageIdx = k => ORDER.indexOf(k);
+
+const PICKUP_SLOTS = {
+  am: { name: '上午 09–12', start: '09:00', end: '12:00' },
+  pm: { name: '下午 13–17', start: '13:00', end: '17:00' },
+  ev: { name: '晚間 18–21', start: '18:00', end: '21:00' },
+};
+const ROUTE_CAP = 4;            // 司機每趟併車上限（點）
+const FREE_FREEZER_DAYS = 7;    // 冰存免費天數
+const FREEZER_FEE = 200;        // 超過後每日費用
+const DUR = { ceremony: 90, groom: 60, aqua: 240, ret: 60 }; // 分鐘
+const CHECK_ITEMS = { photo: '點燈照', slides: '追思投影片', props: '祝福備品' };
+const ADDON_CATS = ['骨灰罐', '紀念品', '儀式', '紙紮代燒'];
+const SOURCES = ['LINE', 'AI客服', '電話', '官網', '醫院轉介'];
+const RET_METHODS = ['司機送回', '自取', '宅配'];
+const PAY_METHODS = ['現金', '刷卡', '轉帳', 'LINE Pay'];
+
+/* ---------- 狀態 ---------- */
+let S;
+function save() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(S)); }
+  catch (e) { toast('瀏覽器儲存空間已滿，請刪除部分照片或重置資料'); }
+}
+function load() {
+  const raw = localStorage.getItem(LS_KEY);
+  if (raw) { try { S = JSON.parse(raw); return; } catch (e) { /* 損毀則重建 */ } }
+  S = seed(); save();
+}
+
+const getCase = id => S.cases.find(c => c.id === id);
+const staff = id => S.staff.find(s => s.id === id);
+const staffName = id => staff(id)?.name || '—';
+const plan = id => S.plans.find(p => p.id === id);
+const addon = id => S.addons.find(a => a.id === id);
+const hospital = id => S.hospitals.find(h => h.id === id);
+const resource = id => S.resources.find(r => r.id === id);
+const actor = () => staff(S.actorId) || S.staff[0];
+const worksOn = (st, dateStr) => st.days.includes(parseDate(dateStr).getDay());
+
+function addLog(c, text, by) { c.log.unshift({ at: nowDT(), by: by ?? actor().name, text }); }
+function notify(c, msg) {
+  c.notices.push({ at: nowDT(), msg });
+  addLog(c, `已透過 LINE 通知飼主：「${msg.length > 40 ? msg.slice(0, 40) + '…' : msg}」`, '系統');
+}
+
+/* ---------- 案件編號＋防錯條碼 ---------- */
+function assignNumber(c, dateStr = today()) {
+  if (c.no) return;
+  const key = dateStr.replace(/-/g, '');
+  S.counters.case[key] = (S.counters.case[key] || 0) + 1;
+  c.no = `PA-${key}-${pad(S.counters.case[key], 3)}`;
+  c.code = makeCode(c.no);
+}
+function makeCode(no) {
+  // 檢查碼：數字由右往左交替乘 3／1（同 EAN 規則），用來擋掉手誤或掃錯案件
+  const digits = no.replace(/\D/g, '').split('').reverse().map(Number);
+  const sum = digits.reduce((s, d, i) => s + d * (i % 2 === 0 ? 3 : 1), 0);
+  return no.replace(/-/g, '') + ((10 - sum % 10) % 10);
+}
+const normCode = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+function verifyScan(c, input) { return normCode(input) === c.code; }
+
+const C39 = {
+  '0': 'nnnwwnwnn', '1': 'wnnwnnnnw', '2': 'nnwwnnnnw', '3': 'wnwwnnnnn', '4': 'nnnwwnnnw', '5': 'wnnwwnnnn', '6': 'nnwwwnnnn', '7': 'nnnwnnwnw', '8': 'wnnwnnwnn', '9': 'nnwwnnwnn',
+  'A': 'wnnnnwnnw', 'P': 'nnwnwnnwn', '-': 'nwnnnnwnw', '*': 'nwnnwnwnn',
+};
+function barcodeSVG(text, h = 56) {
+  const s = '*' + text + '*'; let x = 12; const N = 2, W = 5, rects = [];
+  for (const ch of s) {
+    const p = C39[ch]; if (!p) continue;
+    for (let i = 0; i < 9; i++) { const w = p[i] === 'w' ? W : N; if (i % 2 === 0) rects.push(`<rect x="${x}" y="6" width="${w}" height="${h}"/>`); x += w; }
+    x += N;
+  }
+  const vw = x + 12;
+  return `<svg class="barcode" viewBox="0 0 ${vw} ${h + 26}" xmlns="http://www.w3.org/2000/svg"><rect width="${vw}" height="${h + 26}" fill="#fff"/><g fill="#000">${rects.join('')}</g><text x="${vw / 2}" y="${h + 21}" text-anchor="middle" font-size="13" font-family="Consolas,monospace">${text}</text></svg>`;
+}
+
+/* ---------- 計價與帳務 ---------- */
+function planPrice(c) {
+  const p = plan(c.planId); if (!p) return 0;
+  const w = +c.pet.weight || 0;
+  return p.base + Math.max(0, Math.ceil(w - p.baseKg)) * p.perKg;
+}
+function freezerDays(c) {
+  if (!c.freezer?.inAt) return 0;
+  const end = c.freezer.outAt ? c.freezer.outAt.slice(0, 10) : today();
+  return daysBetween(c.freezer.inAt, end) + 1;
+}
+const freezerFee = c => Math.max(0, freezerDays(c) - FREE_FREEZER_DAYS) * FREEZER_FEE;
+function billItems(c) {
+  const items = []; const p = plan(c.planId);
+  if (p) items.push({ name: `${p.name}（${c.pet.weight || 0} kg）`, amt: planPrice(c), kind: 'plan' });
+  c.addons.forEach(a => {
+    const ad = addon(a.addonId); if (!ad) return;
+    items.push({ name: ad.name + (a.qty > 1 ? ` ×${a.qty}` : '') + (ad.cat === '紙紮代燒' ? '（外購代燒費）' : '') + (a.online ? '〔線上商城〕' : ''), amt: ad.price * a.qty, kind: ad.cat, online: !!a.online });
+  });
+  const ff = freezerFee(c);
+  if (ff) items.push({ name: `冰存逾 ${FREE_FREEZER_DAYS} 日（${freezerDays(c) - FREE_FREEZER_DAYS} 日 × ${FREEZER_FEE}）`, amt: ff, kind: 'freezer' });
+  return items;
+}
+const billTotal = c => billItems(c).reduce((s, i) => s + i.amt, 0);
+const paid = c => c.payments.reduce((s, p) => s + p.amount, 0);
+const due = c => billTotal(c) - paid(c);
+
+function issueInvoice(c, items, total, carrier) {
+  S.counters.invoice += 1;
+  const sales = Math.round(total / 1.05);
+  const inv = { no: 'PA' + pad(S.counters.invoice, 8), at: nowDT(), items, total, sales, tax: total - sales, buyer: c.customer.name || '個人', carrier: carrier || '' };
+  c.invoices.push(inv);
+  addLog(c, `電子發票 ${inv.no} 開立 ${money(total)}`, '系統');
+  return inv;
+}
+function takePayment(c, { amount, method, carrier, items, online }) {
+  if (amount <= 0) return null;
+  let invItems = items;
+  if (!invItems) {
+    invItems = c.invoices.length ? [{ name: '追加項目補收', amt: amount }] : billItems(c).filter(i => !i.online).map(i => ({ name: i.name, amt: i.amt }));
+    const sum = invItems.reduce((s, i) => s + i.amt, 0);
+    if (sum !== amount) invItems = [{ name: '服務費用', amt: amount }];
+  }
+  const inv = issueInvoice(c, invItems, amount, carrier);
+  c.payments.push({ id: uid(), amount, method, at: nowDT(), by: online ? '飼主（線上）' : actor().name, invoiceNo: inv.no, online: !!online });
+  addLog(c, `收款 ${money(amount)}（${method}）`, online ? '飼主' : undefined);
+  return inv;
+}
+
+/* ---------- 行事曆事件：所有排程都由案件推導，避免兩份資料不同步 ---------- */
+function events() {
+  const ev = [];
+  S.cases.forEach(c => {
+    if (c.pickup?.date && c.pickup.slot) {
+      const sl = PICKUP_SLOTS[c.pickup.slot];
+      ev.push({ kind: 'pickup', c, start: c.pickup.date + 'T' + sl.start, end: c.pickup.date + 'T' + sl.end, staff: [c.pickup.driverId].filter(Boolean) });
+    }
+    if (c.ceremony?.type === '告別式' && c.ceremony.start)
+      ev.push({ kind: 'ceremony', c, start: c.ceremony.start, end: fmtDT(addMin(parseDT(c.ceremony.start), DUR.ceremony)), res: c.ceremony.hallId, staff: c.ceremony.staffIds || [] });
+    if (c.groom?.start)
+      ev.push({ kind: 'groom', c, start: c.groom.start, end: fmtDT(addMin(parseDT(c.groom.start), DUR.groom)), staff: [c.groom.groomerId] });
+    if (c.aqua?.start)
+      ev.push({ kind: 'aqua', c, start: c.aqua.start, end: fmtDT(addMin(parseDT(c.aqua.start), DUR.aqua)), res: c.aqua.machineId, staff: [c.aqua.techId].filter(Boolean) });
+    if (c.ret?.method === '司機送回' && c.ret.start)
+      ev.push({ kind: 'ret', c, start: c.ret.start, end: fmtDT(addMin(parseDT(c.ret.start), DUR.ret)), staff: [c.ret.driverId].filter(Boolean) });
+  });
+  return ev;
+}
+const EV_LABEL = { pickup: '接體', ceremony: '告別式', groom: '美容', aqua: '水化', ret: '返家' };
+
+function resourceConflicts(resId, start, end, caseId, kind) {
+  const s = parseDT(start), e = parseDT(end);
+  return events().filter(ev => ev.res === resId && !(ev.c.id === caseId && ev.kind === kind) && overlap(s, e, parseDT(ev.start), parseDT(ev.end)));
+}
+function staffConflicts(staffId, start, end, caseId, kind, ignorePickups) {
+  const s = parseDT(start), e = parseDT(end);
+  return events().filter(ev => ev.staff.includes(staffId) && !(ev.c.id === caseId && ev.kind === kind) && !(ignorePickups && ev.kind === 'pickup') && overlap(s, e, parseDT(ev.start), parseDT(ev.end)));
+}
+/** 依班表自動派工：該職務、當天有排班、時段不衝突，取當日工作量最少者 */
+function autoStaff(role, start, end, caseId, kind) {
+  const date = start.slice(0, 10);
+  const load = id => events().filter(ev => ev.staff.includes(id) && ev.start.startsWith(date)).length;
+  const cands = S.staff.filter(s => s.role === role && worksOn(s, date) && !staffConflicts(s.id, start, end, caseId, kind).length);
+  cands.sort((a, b) => load(a.id) - load(b.id));
+  return cands[0] || null;
+}
+/** 接體派單：同日同時段已有路線且未滿的司機優先（併車），否則找有班的司機 */
+function dispatchPickup(c, date, slot) {
+  const sl = PICKUP_SLOTS[slot];
+  const route = id => S.cases.filter(x => x.id !== c.id && x.pickup?.date === date && x.pickup.slot === slot && x.pickup.driverId === id);
+  const cands = S.staff.filter(s => s.role === '司機' && worksOn(s, date) && route(s.id).length < ROUTE_CAP
+    && !staffConflicts(s.id, date + 'T' + sl.start, date + 'T' + sl.end, c.id, 'pickup', true).length);
+  cands.sort((a, b) => route(b.id).length - route(a.id).length);
+  return cands[0] || null;
+}
+const routeMates = c => !c.pickup?.driverId ? [] : S.cases.filter(x => x.id !== c.id && x.pickup?.date === c.pickup.date && x.pickup.slot === c.pickup.slot && x.pickup.driverId === c.pickup.driverId);
+
+/** 找最近可用時段：場地/機台與人員都不衝突 */
+function suggestSlot(resType, role, dur, kind, c, fromDate) {
+  const now = new Date();
+  for (let d = 0; d < 14; d++) {
+    const date = fmtDate(addDays(parseDate(fromDate || today()), d));
+    for (let m = 9 * 60; m + dur <= 21 * 60; m += 30) {
+      const start = `${date}T${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+      if (parseDT(start) < now) continue;
+      const end = fmtDT(addMin(parseDT(start), dur));
+      for (const r of S.resources.filter(r => r.type === resType)) {
+        if (resourceConflicts(r.id, start, end, c.id, kind).length) continue;
+        const st = autoStaff(role, start, end, c.id, kind);
+        if (st) return { start, resId: r.id, staffId: st.id };
+      }
+    }
+  }
+  return null;
+}
+/** 儀式前 1–3 天自動派工美容（優先前一天），都排不到則當天儀式前 */
+function autoGroom(c) {
+  const cer = parseDT(c.ceremony.start);
+  const tries = [];
+  [1, 2, 3].forEach(off => { const d = fmtDate(addDays(cer, -off)); if (d >= today()) ['10:00', '13:00', '15:00', '11:00', '16:00'].forEach(t => tries.push(d + 'T' + t)); });
+  tries.push(fmtDT(addMin(cer, -120)));
+  for (const start of tries) {
+    if (parseDT(start) < new Date() && start !== tries.at(-1)) continue;
+    const st = autoStaff('美容師', start, fmtDT(addMin(parseDT(start), DUR.groom)), c.id, 'groom');
+    if (st) return { start, groomerId: st.id };
+  }
+  return null;
+}
+
+function syncSubOrders(c) {
+  c.addons.forEach(a => {
+    const ad = addon(a.addonId);
+    if (!ad || !ad.outsourced || ad.cat !== '紀念品') return;
+    if (c.subOrders.some(o => o.lineId === a.lineId)) return;
+    c.subOrders.push({ id: uid(), lineId: a.lineId, name: ad.name, vendor: ad.vendor || '', status: '待下單', orderedAt: null, history: [] });
+    addLog(c, `自動開立委外子單：${ad.name}`, '系統');
+  });
+}
+const SUB_FLOW = ['待下單', '委外製作中', '已回件', '已交付'];
+
+/* ---------- 各階段檢核（決定能否進入下一階段） ---------- */
+function checklist(c) {
+  switch (c.status) {
+    case 'lead': return [
+      { ok: !!c.customer.phone, t: '已留飼主電話' },
+      { ok: !!c.pet.name, t: '已填寵物名字' }];
+    case 's1': return [
+      { ok: !!(c.customer.name && c.customer.phone), t: '飼主姓名與電話' },
+      { ok: !!(c.pet.name && +c.pet.weight > 0), t: '寵物名字與體重' },
+      { ok: !!c.planId, t: '已選方案並產生報價' },
+      { ok: !!c.quoteConfirmed, t: '飼主已確認報價' }];
+    case 's2': return [
+      { ok: !!c.pickup?.driverId, t: '預約接體並派單' },
+      { ok: !!c.pickup?.doneAt, t: '完成接體' },
+      { ok: !!c.freezer?.inAt, t: '掃碼入冰櫃' },
+      { ok: c.photos.length > 0, t: '拍照上傳並回傳飼主' }];
+    case 's3': {
+      const r = [{ ok: !!c.ceremony?.type, t: '與飼主確認儀式安排' }];
+      if (c.ceremony?.type === '告別式') r.push(
+        { ok: !!(c.ceremony.start && c.ceremony.hallId && c.ceremony.staffIds?.length), t: '鎖定儀式時間＋場地＋人員' },
+        { ok: !!c.groom?.groomerId, t: '儀式前自動派工美容' },
+        { ok: !!c.groom?.doneAt, t: '美容完成' },
+        { ok: Object.keys(CHECK_ITEMS).every(k => c.ceremony.checklist?.[k]), t: '檢核點燈照／投影片／祝福備品' },
+        { ok: !!c.ceremony.doneAt, t: '告別式完成' });
+      r.push({ ok: paid(c) > 0 && due(c) <= 0, t: c.ceremony?.type === '不儀式' ? '不儀式：水化前先收費＋開立電子發票' : '告別式當天收費＋開立電子發票' });
+      return r;
+    }
+    case 's4': return [
+      { ok: !!c.aqua?.machineId, t: '鎖定水化機台時段（防撞期）' },
+      { ok: !!c.aqua?.startedAt, t: '掃碼核對後開始水化' },
+      { ok: !!c.aqua?.doneAt, t: '水化作業完成' },
+      { ok: !!c.bone?.confirmedAt, t: '骨骼確認（現場撿骨／線上確認）' },
+      { ok: c.processing.wash, t: '清洗排列' },
+      { ok: c.processing.grind && c.processing.urn, t: '骨灰磨粉入罐' }];
+    case 's5': return [
+      { ok: c.subOrders.every(o => o.status === '已交付'), t: '委外紀念品子單全部交付' },
+      { ok: !!c.ret?.method && (c.ret.method !== '司機送回' || !!c.ret.driverId), t: '安排返家（司機送回／自取／宅配）' },
+      { ok: !!c.sign?.at, t: '飼主簽收' },
+      { ok: due(c) <= 0, t: '款項已結清' }];
+  }
+  return [];
+}
+const ADVANCE_LABEL = { lead: '確定服務 → 轉正式建檔', s1: '報價已確認 → 進入接體', s2: '進入美容／儀式', s3: '進入水化', s4: '進入精工／返家', s5: '簽收結案' };
+
+function defaultOwner(c, st) {
+  if (st === 's2' && c.pickup?.driverId) return c.pickup.driverId;
+  if (st === 's3' && c.ceremony?.staffIds?.[0]) return c.ceremony.staffIds[0];
+  if (st === 's4' && c.aqua?.techId) return c.aqua.techId;
+  const role = stage(st)?.role; if (!role) return null;
+  return (S.staff.find(s => s.role === role && worksOn(s, today())) || S.staff.find(s => s.role === role))?.id || null;
+}
+
+function advance(c) {
+  const i = stageIdx(c.status); const next = ORDER[i + 1]; if (!next) return;
+  if (c.status === 'lead') assignNumber(c);
+  if (next === 's5') syncSubOrders(c);
+  if (next === 'closed') {
+    const h = hospital(c.hospitalId);
+    if (h) { const base = planPrice(c); c.share = { hospitalId: h.id, rate: h.share, base, amount: Math.round(base * h.share / 100) }; addLog(c, `特約醫院分潤：${h.name} ${h.share}% = ${money(c.share.amount)}`, '系統'); }
+    c.closedAt = nowDT();
+  }
+  c.status = next;
+  if (next !== 'closed') c.owners[next] ||= defaultOwner(c, next);
+  addLog(c, `進入「${stage(next).name}」` + (c.owners[next] ? `，負責人：${staffName(c.owners[next])}` : ''));
+  const msg = {
+    s1: `您好，已為${c.pet.name}建立服務案件，編號 ${c.no}。後續進度都會透過 LINE 通知您。`,
+    s2: `${c.pet.name}的報價已確認，我們將安排接體，請留意專員來電。`,
+    s3: `${c.pet.name}已安置妥當，接下來將與您確認美容與告別儀式。`,
+    s4: `${c.pet.name}即將進行水化，完成後會請您確認骨骼。`,
+    s5: `${c.pet.name}的骨灰已入罐，正在準備紀念品與返家安排。`,
+    closed: `${c.pet.name}已平安回家，謝謝您的信任。紀念頁會一直為牠保留。`,
+  }[next];
+  if (msg) notify(c, msg);
+}
+
+function newCase(p = {}) {
+  return Object.assign({
+    id: uid(), no: '', code: '', status: 'lead', createdAt: nowDT(),
+    customer: { name: '', phone: '', line: '', address: '' },
+    pet: { name: '', species: '狗', breed: '', weight: 0, birth: '', passed: today() },
+    source: '電話', hospitalId: '', planId: '', addons: [], note: '', quoteConfirmed: false,
+    owners: {}, pickup: null, freezer: null, ceremony: null, groom: null,
+    aqua: null, bone: null, processing: { wash: false, grind: false, urn: false },
+    subOrders: [], ret: null, sign: null, share: null, closedAt: null,
+    payments: [], invoices: [], photos: [], log: [], notices: [], memorial: { messages: [] },
+  }, p);
+}
+function addAddon(c, addonId, qty = 1, online = false) {
+  const line = { lineId: uid(), addonId, qty, online };
+  c.addons.push(line); return line;
+}
+
+/* ---------- 示範照片（以畫布產生，避免外部圖片） ---------- */
+function placeholderPhoto(label, hue = 200) {
+  const cv = document.createElement('canvas'); cv.width = 320; cv.height = 240;
+  const g = cv.getContext('2d'); const gr = g.createLinearGradient(0, 0, 320, 240);
+  gr.addColorStop(0, `hsl(${hue},45%,84%)`); gr.addColorStop(1, `hsl(${hue + 40},40%,70%)`);
+  g.fillStyle = gr; g.fillRect(0, 0, 320, 240);
+  g.font = '70px serif'; g.textAlign = 'center'; g.fillText('🐾', 160, 125);
+  g.font = 'bold 20px "Microsoft JhengHei",sans-serif'; g.fillStyle = 'rgba(0,0,0,.55)'; g.fillText(label, 160, 190);
+  return cv.toDataURL('image/jpeg', 0.75);
+}
+function readPhoto(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => { const img = new Image(); img.onload = () => { const k = Math.min(1, 640 / Math.max(img.width, img.height)); const cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); res(cv.toDataURL('image/jpeg', 0.72)); }; img.onerror = rej; img.src = r.result; };
+    r.onerror = rej; r.readAsDataURL(file);
+  });
+}
+
+/* ---------- 示範資料 ---------- */
+function seed() {
+  S = {
+    actorId: 'u9',
+    counters: { case: {}, invoice: 10000000 },
+    staff: [
+      { id: 'u1', name: '林小美', role: '客服', days: [1, 2, 3, 4, 5, 6] },
+      { id: 'u2', name: '陳志明', role: '司機', days: [0, 1, 2, 3, 4, 5, 6] },
+      { id: 'u3', name: '王大偉', role: '司機', days: [0, 2, 3, 4, 5, 6] },
+      { id: 'u4', name: '張雅婷', role: '美容師', days: [0, 1, 2, 3, 4, 5, 6] },
+      { id: 'u5', name: '李佩珊', role: '禮儀師', days: [0, 1, 2, 3, 4, 5, 6] },
+      { id: 'u6', name: '黃國華', role: '禮儀師', days: [1, 2, 3, 4, 5] },
+      { id: 'u7', name: '吳建宏', role: '水化技師', days: [0, 1, 2, 3, 4, 5, 6] },
+      { id: 'u10', name: '蔡宜蓁', role: '水化技師', days: [1, 3, 5, 6] },
+      { id: 'u8', name: '周怡君', role: '精工', days: [1, 2, 3, 4, 5, 6] },
+      { id: 'u9', name: '鄭店長', role: '管理者', days: [1, 2, 3, 4, 5] },
+    ],
+    resources: [
+      { id: 'm1', name: '水化機 A', type: 'machine' }, { id: 'm2', name: '水化機 B', type: 'machine' },
+      { id: 'h1', name: '追思禮廳 1', type: 'hall' }, { id: 'h2', name: '追思禮廳 2', type: 'hall' },
+    ],
+    freezerSlots: 12,
+    hospitals: [
+      { id: 'hp1', name: '安心動物醫院', share: 10 },
+      { id: 'hp2', name: '毛孩家動物醫院', share: 8 },
+      { id: 'hp3', name: '綠野貓狗專科', share: 12 },
+    ],
+    plans: [
+      { id: 'p1', name: '經典水化', base: 6800, baseKg: 5, perKg: 400, desc: '個別水化、骨骼確認、標準骨灰罐，不含告別式' },
+      { id: 'p2', name: '溫馨告別', base: 12800, baseKg: 5, perKg: 400, desc: '含美容淨身、30 分鐘小型告別式、個別水化' },
+      { id: 'p3', name: '尊榮追思', base: 22800, baseKg: 10, perKg: 300, desc: '含美容、90 分鐘告別式、追思投影片、精工實木骨灰盒' },
+    ],
+    addons: [
+      { id: 'a1', name: '陶瓷骨灰罐', cat: '骨灰罐', price: 1800, outsourced: false, shop: false, icon: '🏺' },
+      { id: 'a2', name: '實木骨灰盒', cat: '骨灰罐', price: 2600, outsourced: false, shop: false, icon: '📦' },
+      { id: 'a3', name: '毛髮水晶吊墜', cat: '紀念品', price: 2800, outsourced: true, vendor: '晶光工坊', shop: true, icon: '💎' },
+      { id: 'a4', name: '腳印紀念相框', cat: '紀念品', price: 1500, outsourced: true, vendor: '印記手作', shop: true, icon: '🖼' },
+      { id: 'a5', name: '骨灰舍利花', cat: '紀念品', price: 3600, outsourced: true, vendor: '晶光工坊', shop: false, icon: '🌸' },
+      { id: 'a6', name: '追思投影片製作', cat: '儀式', price: 800, outsourced: false, shop: false, icon: '🎞' },
+      { id: 'a7', name: '點燈祈福（7 日）', cat: '儀式', price: 600, outsourced: false, shop: true, icon: '🕯' },
+      { id: 'a8', name: '鮮花布置', cat: '儀式', price: 1500, outsourced: false, shop: true, icon: '💐' },
+      { id: 'a9', name: '紙紮豪宅', cat: '紙紮代燒', price: 1200, outsourced: true, vendor: '福田紙藝', shop: true, icon: '🏠' },
+      { id: 'a10', name: '紙紮罐罐零食組', cat: '紙紮代燒', price: 300, outsourced: true, vendor: '福田紙藝', shop: true, icon: '🍖' },
+    ],
+    cases: [],
+  };
+  const D = n => dayOffset(n), T = (n, t) => D(n) + 'T' + t;
+  const mk = (p, number = true) => {
+    const c = newCase(p);
+    if (number) { assignNumber(c, c.createdAt.slice(0, 10)); }
+    S.cases.push(c); return c;
+  };
+  const photo = (c, label, hue, at) => c.photos.push({ id: uid(), src: placeholderPhoto(c.pet.name + '・' + label, hue), caption: label, at });
+  const payAll = (c, method, at) => { const inv = takePayment(c, { amount: due(c), method }); inv.at = at; c.payments.at(-1).at = at; };
+  const L = (c, at, by, text) => c.log.unshift({ at, by, text });
+
+  // 潛客
+  mk({ status: 'lead', source: 'LINE', createdAt: T(-1, '20:15'), customer: { name: '許先生', phone: '0912345678', line: 'hsu_0912', address: '' }, pet: { name: '小白', species: '狗', breed: '馬爾濟斯', weight: 3.2 }, note: '詢問個別水化價格與流程，狗狗目前住院中，尚未決定。' }, false);
+  mk({ status: 'lead', source: 'AI客服', createdAt: T(-3, '11:02'), customer: { name: 'Amy', phone: '0987001122', line: 'amy.c', address: '' }, pet: { name: 'Lucky', species: '貓', breed: '米克斯', weight: 4.5 }, note: 'AI 客服收單：老貓 18 歲狀況不佳，先了解方案與冰存規定。' }, false);
+
+  // 1. 建檔
+  const mimi = mk({ status: 's1', source: '電話', createdAt: T(0, '09:20'), hospitalId: 'hp1', customer: { name: '劉小姐', phone: '0933222111', line: 'liu.mimi', address: '新北市板橋區文化路一段 100 號' }, pet: { name: '咪咪', species: '貓', breed: '英國短毛', weight: 4.1 }, planId: 'p2', owners: { s1: 'u1' } });
+  addAddon(mimi, 'a1'); L(mimi, T(0, '09:20'), '林小美', '電話諮詢建檔，安心動物醫院轉介');
+
+  // 2. 接體（同日同時段兩點併車）
+  const doudou = mk({ status: 's2', source: 'LINE', createdAt: T(0, '08:40'), customer: { name: '陳太太', phone: '0921555666', line: 'chen_dd', address: '台北市大安區和平東路二段 50 號' }, pet: { name: '豆豆', species: '狗', breed: '柴犬', weight: 8.5 }, planId: 'p1', quoteConfirmed: true, pickup: { date: D(0), slot: 'pm', address: '台北市大安區和平東路二段 50 號', driverId: 'u2' }, owners: { s1: 'u1', s2: 'u2' } });
+  addAddon(doudou, 'a4');
+  const xiaohei = mk({ status: 's2', source: '醫院轉介', hospitalId: 'hp2', createdAt: T(0, '10:05'), customer: { name: '黃先生', phone: '0955777888', line: '', address: '台北市信義區松仁路 90 號' }, pet: { name: '小黑', species: '狗', breed: '拉不拉多', weight: 28 }, planId: 'p2', quoteConfirmed: true, pickup: { date: D(0), slot: 'pm', address: '毛孩家動物醫院（信義店）', driverId: 'u2' }, owners: { s1: 'u1', s2: 'u2' } });
+
+  // 3. 儀式：已鎖定明天告別式
+  const qiuqiu = mk({ status: 's3', source: 'LINE', createdAt: T(-2, '14:00'), customer: { name: '王小姐', phone: '0910101010', line: 'wang.qq', address: '台北市中山區民生東路三段 8 號' }, pet: { name: '球球', species: '狗', breed: '貴賓', weight: 6, birth: '2012-05-01' }, planId: 'p2', quoteConfirmed: true,
+    pickup: { date: D(-2), slot: 'pm', address: '台北市中山區民生東路三段 8 號', driverId: 'u3', doneAt: T(-2, '15:10') }, freezer: { slot: 2, inAt: T(-2, '16:00') },
+    ceremony: { type: '告別式', start: T(1, '14:00'), hallId: 'h1', staffIds: ['u5'], checklist: { photo: true, slides: false, props: false } },
+    groom: { start: T(0, '15:00'), groomerId: 'u4' }, owners: { s1: 'u1', s2: 'u3', s3: 'u5' } });
+  addAddon(qiuqiu, 'a6'); addAddon(qiuqiu, 'a9'); addAddon(qiuqiu, 'a3');
+  photo(qiuqiu, '安置照', 30, T(-2, '16:05'));
+  qiuqiu.notices.push({ at: T(-2, '16:06'), msg: '球球已安置於冰櫃，這是安置照片，請放心。' });
+
+  // 3. 儀式：冰存第 6 天、尚未約定
+  const naicha = mk({ status: 's3', source: '電話', createdAt: T(-5, '10:00'), hospitalId: 'hp3', customer: { name: '林先生', phone: '0966123123', line: 'lin_nc', address: '桃園市中壢區中正路 200 號' }, pet: { name: '奶茶', species: '貓', breed: '米克斯', weight: 5 }, planId: 'p3', quoteConfirmed: true,
+    pickup: { date: D(-5), slot: 'am', address: '桃園市中壢區中正路 200 號', driverId: 'u2', doneAt: T(-5, '11:30') }, freezer: { slot: 5, inAt: T(-5, '13:00') }, owners: { s1: 'u1', s2: 'u2', s3: 'u6' } });
+  photo(naicha, '安置照', 260, T(-5, '13:05'));
+
+  // 4. 水化：不儀式先收費，已完成水化、等待線上骨骼確認
+  const buding = mk({ status: 's4', source: '官網', createdAt: T(-3, '09:00'), customer: { name: '張同學', phone: '0977333444', line: 'zhang_bd', address: '台北市文山區木柵路 10 號' }, pet: { name: '布丁', species: '兔', breed: '垂耳兔', weight: 1.8 }, planId: 'p1', quoteConfirmed: true,
+    pickup: { date: D(-3), slot: 'am', address: '台北市文山區木柵路 10 號', driverId: 'u3', doneAt: T(-3, '10:40') }, freezer: { slot: 8, inAt: T(-3, '11:30'), outAt: T(-1, '13:05') },
+    ceremony: { type: '不儀式' }, aqua: { machineId: 'm1', start: T(-1, '13:00'), techId: 'u7', startedAt: T(-1, '13:05'), doneAt: T(-1, '17:00') },
+    bone: { method: '線上', requestedAt: T(-1, '17:30') }, owners: { s1: 'u1', s2: 'u3', s3: 'u5', s4: 'u7' } });
+  addAddon(buding, 'a1'); addAddon(buding, 'a7', 1, true);
+  photo(buding, '安置照', 330, T(-3, '11:35')); photo(buding, '骨骼排列', 45, T(-1, '17:25'));
+  payAll(buding, '轉帳', T(-2, '10:00'));
+
+  // 4. 水化：今天排程
+  const xiaomi = mk({ status: 's4', source: 'LINE', createdAt: T(-4, '16:00'), customer: { name: '趙太太', phone: '0918888999', line: 'chao.m', address: '新北市新店區北新路 30 號' }, pet: { name: '小米', species: '狗', breed: '博美', weight: 3 }, planId: 'p2', quoteConfirmed: true,
+    pickup: { date: D(-4), slot: 'ev', address: '新北市新店區北新路 30 號', driverId: 'u2', doneAt: T(-4, '19:00') }, freezer: { slot: 1, inAt: T(-4, '19:40') },
+    ceremony: { type: '告別式', start: T(-1, '10:00'), hallId: 'h2', staffIds: ['u5'], checklist: { photo: true, slides: true, props: true }, doneAt: T(-1, '11:30') },
+    groom: { start: T(-2, '13:00'), groomerId: 'u4', doneAt: T(-2, '14:00') },
+    aqua: { machineId: 'm2', start: T(0, '15:00'), techId: 'u7' }, owners: { s1: 'u1', s2: 'u2', s3: 'u5', s4: 'u7' } });
+  addAddon(xiaomi, 'a2'); photo(xiaomi, '美容後', 190, T(-2, '14:05'));
+  payAll(xiaomi, '刷卡', T(-1, '11:40'));
+
+  // 5. 精工返家
+  const kele = mk({ status: 's5', source: '醫院轉介', hospitalId: 'hp1', createdAt: T(-8, '12:00'), customer: { name: '吳先生', phone: '0939000111', line: 'wu.cola', address: '台北市松山區八德路四段 66 號' }, pet: { name: '可樂', species: '狗', breed: '黃金獵犬', weight: 30 }, planId: 'p3', quoteConfirmed: true,
+    pickup: { date: D(-8), slot: 'pm', address: '安心動物醫院', driverId: 'u2', doneAt: T(-8, '14:30') }, freezer: { slot: 3, inAt: T(-8, '15:30'), outAt: T(-5, '09:05') },
+    ceremony: { type: '告別式', start: T(-6, '15:00'), hallId: 'h1', staffIds: ['u6', 'u5'], checklist: { photo: true, slides: true, props: true }, doneAt: T(-6, '16:30') },
+    groom: { start: T(-7, '10:00'), groomerId: 'u4', doneAt: T(-7, '11:00') },
+    aqua: { machineId: 'm1', start: T(-5, '09:00'), techId: 'u7', startedAt: T(-5, '09:05'), doneAt: T(-5, '13:00') },
+    bone: { method: '現場', requestedAt: T(-5, '13:30'), confirmedAt: T(-5, '14:00') }, processing: { wash: true, grind: true, urn: true },
+    ret: { method: '司機送回', start: T(2, '10:00'), driverId: 'u3' }, owners: { s1: 'u1', s2: 'u2', s3: 'u6', s4: 'u7', s5: 'u8' } });
+  addAddon(kele, 'a3'); addAddon(kele, 'a5');
+  photo(kele, '告別式', 20, T(-6, '15:30'));
+  payAll(kele, '刷卡', T(-6, '16:40'));
+  syncSubOrders(kele);
+  kele.subOrders[0].status = '已回件'; kele.subOrders[0].orderedAt = T(-5, '15:00');
+  kele.subOrders[1].status = '委外製作中'; kele.subOrders[1].orderedAt = T(-5, '15:00');
+
+  // 已結案（本月與上月，供報表）
+  const closedSeed = [
+    ['阿福', '狗', '米克斯', 12, 'p1', 'hp1', -3, '現金', 'LINE'], ['Mochi', '貓', '布偶貓', 6, 'p2', '', -6, 'LINE Pay', '官網'],
+    ['旺財', '狗', '柯基', 13, 'p3', 'hp2', -10, '刷卡', '醫院轉介'], ['花花', '貓', '三花', 3.5, 'p1', '', -15, '轉帳', 'AI客服'],
+    ['Bobo', '狗', '法鬥', 11, 'p2', 'hp1', -33, '刷卡', 'LINE'], ['糖糖', '鼠', '黃金鼠', 0.2, 'p1', '', -38, '現金', '電話'],
+    ['大胖', '貓', '橘貓', 7.8, 'p2', 'hp3', -45, '刷卡', '醫院轉介'],
+  ];
+  closedSeed.forEach(([name, sp, br, w, pl, hp, off, method, src], i) => {
+    const c = mk({ status: 'closed', source: src, hospitalId: hp, createdAt: T(off - 5, '10:00'), customer: { name: ['蘇小姐', '何先生', '楊太太', '羅先生', '高小姐', '江同學', '謝先生'][i], phone: '09' + pad(10000000 + i * 1234567, 8).slice(0, 8), line: '', address: '台北市' }, pet: { name, species: sp, breed: br, weight: w }, planId: pl, quoteConfirmed: true,
+      pickup: { date: D(off - 5), slot: 'am', address: '台北市', driverId: 'u2', doneAt: T(off - 5, '11:00') }, freezer: { slot: 1 + i, inAt: T(off - 5, '12:00'), outAt: T(off - 3, '09:00') },
+      ceremony: { type: pl === 'p1' ? '不儀式' : '告別式' }, aqua: { machineId: 'm' + (1 + i % 2), start: T(off - 3, '09:00'), techId: 'u7', startedAt: T(off - 3, '09:00'), doneAt: T(off - 3, '13:00') },
+      bone: { method: i % 2 ? '線上' : '現場', confirmedAt: T(off - 3, '15:00') }, processing: { wash: true, grind: true, urn: true }, ret: { method: RET_METHODS[i % 3] }, sign: { at: T(off, '11:00'), by: '飼主' } });
+    if (i % 2 === 0) addAddon(c, 'a1'); if (i % 3 === 0) addAddon(c, 'a4'); if (i === 2) addAddon(c, 'a9');
+    payAll(c, method, T(off - 3, '08:30'));
+    const h = hospital(hp); if (h) { const base = planPrice(c); c.share = { hospitalId: h.id, rate: h.share, base, amount: Math.round(base * h.share / 100) }; }
+    c.closedAt = T(off, '11:00');
+    c.memorial.messages.push({ name: '家人', text: `${name}，謝謝你陪我們走過這些年。`, at: T(off, '20:00') });
+  });
+
+  S.cases.forEach(c => { if (!c.log.length) c.log.push({ at: c.createdAt, by: '系統', text: '示範資料建立' }); });
+  return S;
+}

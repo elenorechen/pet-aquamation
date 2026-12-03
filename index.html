@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>寵物水化營運系統｜原型</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">🐾 寵物水化營運系統 <span class="tag">原型</span></div>
+  <nav class="modes">
+    <a href="#/dash" data-mode="admin">員工後台</a>
+    <a href="#/p/home" data-mode="portal">飼主前台</a>
+  </nav>
+  <div class="top-right admin-only">
+    <label class="actor">目前操作者 <select id="actor"></select></label>
+    <button class="btn ghost sm" id="resetBtn" title="清除所有資料並重新產生示範案件">重置示範資料</button>
+  </div>
+</header>
+<div id="app"></div>
+<div id="modal" class="modal hidden" onclick="if(event.target===this)closeModal()">
+  <div class="modal-box"><button class="x" onclick="closeModal()" aria-label="關閉">×</button><div id="modalBody"></div></div>
+</div>
+<div id="toast"></div>
+<script src="core.js"></script>
+<script src="admin.js"></script>
+<script src="portal.js"></script>
+</body>
+</html>
