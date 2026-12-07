@@ -6,8 +6,8 @@ const A = {}; // 所有按鈕動作
 const UI = { boardQ: '', week: null, day: null, month: null };
 
 function adminShell(active, inner) {
-  const nav = [['dash', '📊 總覽'], ['board', '🗂 案件看板'], ['new', '➕ 新增諮詢'], ['calendar', '📅 行事曆與派工'], ['line', '📱 員工 LINE 通知'],['customers', '👥 客戶與寵物'], ['catalog', '💐 方案與加購品'], ['reports', '📈 營運報表'], ['settings', '⚙️ 班表與設定']];
-  return `<div class="layout"><aside class="side">${nav.map(([k, l]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${l}</a>`).join('')}
+  const nav = [['dash', 'dash', '總覽'], ['board', 'board', '案件看板'], ['new', 'plus', '新增諮詢'], ['calendar', 'calendar', '行事曆與派工'], ['line', 'mobile', '員工 LINE 通知'], ['customers', 'users', '客戶與寵物'], ['catalog', 'flower', '方案與加購品'], ['reports', 'chart', '營運報表'], ['settings', 'settings', '班表與設定']];
+  return `<div class="layout"><aside class="side">${nav.map(([k, i, l]) => `<a href="#/${k}" class="${active === k ? 'on' : ''}">${ico(i)} ${l}</a>`).join('')}
     <div class="side-foot">原型：資料只存在這個瀏覽器</div></aside><main class="main">${inner}</main></div>`;
 }
 const pill = st => `<span class="pill ${st}">${stage(st)?.short || st}</span>`;
@@ -66,10 +66,10 @@ function viewDash() {
       <div class="kpi"><div class="l">已收款未結清</div><div class="v">${money(dueSum)}</div></div>
     </div>
     <div class="cols">
-      <div class="card"><h3>⚠️ 待處理提醒 <span class="badge">${al.length}</span></h3>
+      <div class="card"><h3>${ico('alert')} 待處理提醒 <span class="badge">${al.length}</span></h3>
         ${al.length ? al.map(x => `<a class="alert ${x.lv}" href="#/case/${x.c.id}"><span class="dot"></span><b>${esc(x.c.pet.name)}</b><span>${esc(x.t)}</span><span class="sp"></span>${pill(x.c.status)}</a>`).join('') : '<div class="empty">目前沒有待處理事項</div>'}
       </div>
-      <div class="card"><h3>📅 今日排程</h3>
+      <div class="card"><h3>${ico('calendar')} 今日排程</h3>
         ${ev.length ? `<table><tr><th>時間</th><th>項目</th><th>案件</th><th>負責</th></tr>${ev.map(e => `<tr class="click" onclick="location.hash='#/case/${e.c.id}'"><td class="mono">${e.kind === 'pickup' ? PICKUP_SLOTS[e.c.pickup.slot].name : hm(e.start) + '–' + hm(e.end)}</td><td><span class="ev ${e.kind}" style="display:inline-block;margin:0">${EV_LABEL[e.kind]}${e.res ? '・' + resource(e.res)?.name : ''}</span></td><td>${esc(e.c.pet.name)}</td><td>${e.staff.map(staffName).join('、')}</td></tr>`).join('')}</table>` : '<div class="empty">今天沒有排程</div>'}
         <div class="row end" style="margin-top:8px"><a class="btn sec sm" href="#/calendar">開啟行事曆</a></div>
       </div>
@@ -125,10 +125,10 @@ function viewNew() {
         <hr>
         <div class="row"><label><input type="radio" name="intent" value="lead" checked> 僅諮詢 → 潛客名單</label><label><input type="radio" name="intent" value="s1"> 確定服務 → 報價建檔</label><span class="sp"></span><button class="btn">建立</button></div>
       </form></div>
-      <div class="card"><h3>🤖 LINE／AI 客服收單（模擬）</h3>
+      <div class="card"><h3>${ico('robot')} LINE／AI 客服收單（模擬）</h3>
         <p class="muted small">貼上飼主在 LINE 的對話，系統自動擷取電話、寵物名字、種類、體重與轉介醫院。正式版可接 LINE Messaging API＋LLM 擷取。</p>
         <textarea id="aiText" rows="7">您好，我是陳小姐，我家的貓咪叫芝麻，今天早上在家離開了…牠大概 4.5 公斤，之前都在安心動物醫院看診。想問水化的方案跟價格，電話 0928-123-456，謝謝。</textarea>
-        <div class="row end" style="margin-top:8px"><button class="btn sec" onclick="A.aiParse()">擷取並填入表單 →</button></div>
+        <div class="row end" style="margin-top:8px"><button class="btn sec" onclick="A.aiParse()">擷取並填入表單 ${ico('right')}</button></div>
         <div id="aiOut"></div>
       </div>
     </div>`);
@@ -171,12 +171,12 @@ function viewCase(id) {
   const al = caseAlerts(c);
   return adminShell('board', `
     <div class="case-head">
-      <a href="#/board" class="btn sec sm">← 看板</a>
+      <a href="#/board" class="btn sec sm">${ico('left')} 看板</a>
       <span class="pet">${esc(c.pet.name || '（未命名）')}</span>${pill(c.status)}
       <span class="mono muted">${c.no || '尚未建檔'}</span>
-      ${c.code ? `<button class="btn sec sm" onclick="A.showLabel('${c.id}')">🏷 防錯條碼標籤</button>` : ''}
+      ${c.code ? `<button class="btn sec sm" onclick="A.showLabel('${c.id}')">${ico('tag')} 防錯條碼標籤</button>` : ''}
       <span class="sp"></span>
-      ${c.no ? `<a class="btn ghost sm" href="#/p/case/${c.id}" onclick="sessionStorage.setItem('portal_${c.id}','1')">👁 飼主進度頁</a>` : ''}
+      ${c.no ? `<a class="btn ghost sm" href="#/p/case/${c.id}" onclick="sessionStorage.setItem('portal_${c.id}','1')">${ico('eye')} 飼主進度頁</a>` : ''}
       ${c.status !== 'closed' && role ? `<label class="fld" style="flex-direction:row;align-items:center;gap:6px">現階段負責人 <select onchange="A.setOwner('${c.id}',this.value)">${staffOpts(null, c.owners[c.status])}</select></label>` : ''}
     </div>
     ${c.status !== 'lead' ? `<div class="stepper">${STAGES.slice(1).map(s => { const i = stageIdx(s.key); const cls = i < si ? 'done' : i === si ? 'cur' : ''; return `<div class="step ${cls}" title="${s.name}${c.owners[s.key] ? '｜' + staffName(c.owners[s.key]) : ''}">${s.short}${c.owners[s.key] && s.key !== 'closed' ? `<div class="small" style="opacity:.8">${staffName(c.owners[s.key])}</div>` : ''}</div>`; }).join('')}</div>` : ''}
@@ -185,11 +185,11 @@ function viewCase(id) {
       <div>
         <div class="card">
           <h3>${stage(c.status).name}</h3>
-          ${c.status !== 'closed' ? `<ul class="checklist">${cl.map(x => `<li class="${x.ok ? 'ok' : ''}"><span class="ck">${x.ok ? '✓' : ''}</span><span class="t">${esc(x.t)}</span></li>`).join('')}</ul>` : ''}
+          ${c.status !== 'closed' ? `<ul class="checklist">${cl.map(x => `<li class="${x.ok ? 'ok' : ''}"><span class="ck">${x.ok ? ico('check') : ''}</span><span class="t">${esc(x.t)}</span></li>`).join('')}</ul>` : ''}
           ${stagePanel(c)}
           ${c.status !== 'closed' ? `<hr><div class="row"><span class="muted small">${allOk ? '本階段檢核完成' : '完成上方所有項目後才能進入下一階段'}</span><span class="sp"></span>
             ${c.status === 'lead' ? `<button class="btn sec" onclick="A.delCase('${c.id}')">刪除潛客</button>` : ''}
-            <button class="btn" ${allOk ? '' : 'disabled'} onclick="A.advance('${c.id}')">${ADVANCE_LABEL[c.status]} →</button></div>` : ''}
+            <button class="btn" ${allOk ? '' : 'disabled'} onclick="A.advance('${c.id}')">${ADVANCE_LABEL[c.status]} ${ico('right')}</button></div>` : ''}
         </div>
         ${photoCard(c)}
       </div>
@@ -197,7 +197,7 @@ function viewCase(id) {
         ${infoCard(c)}
         ${c.status !== 'lead' ? billCard(c) : ''}
         ${noticeCard(c)}
-        <div class="card"><h3>🧾 操作紀錄（責任追蹤）</h3><div class="log">${c.log.map(l => `<div><span class="when">${nice(l.at)}</span><b>${esc(l.by)}</b>｜${esc(l.text)}</div>`).join('')}</div></div>
+        <div class="card"><h3>${ico('receipt')} 操作紀錄（責任追蹤）</h3><div class="log">${c.log.map(l => `<div><span class="when">${nice(l.at)}</span><b>${esc(l.by)}</b>｜${esc(l.text)}</div>`).join('')}</div></div>
       </div>
     </div>`);
 }
@@ -214,7 +214,7 @@ A.showLabel = id => {
 };
 
 function infoCard(c) {
-  return `<div class="card"><h3>📇 飼主與寵物</h3>
+  return `<div class="card"><h3>${ico('contact')} 飼主與寵物</h3>
     <div class="form-grid">
       ${fld(c, '飼主', 'customer.name')}${fld(c, '電話', 'customer.phone')}${fld(c, 'LINE ID', 'customer.line')}
       ${selF(c, '來源', 'source', SOURCES)}
@@ -231,7 +231,7 @@ function infoCard(c) {
 
 function billCard(c) {
   const items = billItems(c); const d = due(c);
-  return `<div class="card"><h3>💰 報價與帳務</h3>
+  return `<div class="card"><h3>${ico('coins')} 報價與帳務</h3>
     <table>${items.map(i => `<tr><td>${esc(i.name)}</td><td class="num">${money(i.amt)}</td></tr>`).join('') || '<tr><td class="empty">尚未選擇方案</td></tr>'}
       <tr><th>合計</th><th class="num">${money(billTotal(c))}</th></tr>
       <tr><td>已收</td><td class="num">${money(paid(c))}</td></tr>
@@ -266,7 +266,7 @@ A.showQuote = id => {
 A.sendQuote = id => { const c = getCase(id); notify(c, `${c.pet.name}的服務報價：${plan(c.planId)?.name || ''}，合計 ${money(billTotal(c))}。確認後請回覆，我們即安排接體。`); c.quoteSentAt = nowDT(); save(); closeModal(); render(); toast('已傳送報價'); };
 
 function photoCard(c) {
-  return `<div class="card"><h3>📷 照片影片（自動歸檔）<span class="sp"></span>
+  return `<div class="card"><h3>${ico('camera')} 照片影片（自動歸檔）<span class="sp"></span>
       <label class="btn sec sm">上傳照片<input type="file" accept="image/*" multiple hidden onchange="A.upload('${c.id}',this.files)"></label>
       <button class="btn sec sm" onclick="A.fakePhoto('${c.id}')">產生示範照片</button></h3>
     <div class="row small" style="margin-bottom:8px"><label><input type="checkbox" id="notifyPhoto" checked> 上傳後自動回傳飼主</label></div>
@@ -289,7 +289,7 @@ A.viewPhoto = (id, pid) => { const c = getCase(id); const p = c.photos.find(x =>
 A.delPhoto = (id, pid) => { const c = getCase(id); c.photos = c.photos.filter(p => p.id !== pid); addLog(c, '刪除一張照片'); save(); closeModal(); render(); };
 
 function noticeCard(c) {
-  return `<div class="card"><h3>💬 LINE 通知飼主</h3>
+  return `<div class="card"><h3>${ico('chat')} LINE 通知飼主</h3>
     <div class="chat" style="max-height:200px">${c.notices.slice(-6).map(n => `<div class="msg">${esc(n.msg)}<div class="w">${nice(n.at)}</div></div>`).join('') || '<div class="muted small">尚無通知</div>'}</div>
     <div class="row" style="margin-top:8px"><input id="noticeTxt" placeholder="輸入訊息傳給飼主…" style="flex:1"><button class="btn sec" onclick="A.sendNotice('${c.id}')">傳送</button></div></div>`;
 }
@@ -316,12 +316,12 @@ function panelS1(c) {
     ${addonEditor(c)}
     <div class="row">${c.quoteSentAt ? `<span class="badge green">報價已傳送 ${nice(c.quoteSentAt).slice(5)}</span>` : ''}<span class="sp"></span>
       <button class="btn sec" ${c.planId ? '' : 'disabled'} onclick="A.showQuote('${c.id}')">產生報價單</button>
-      <button class="btn ${c.quoteConfirmed ? 'sec' : ''}" ${c.planId ? '' : 'disabled'} onclick="A.toggleQuote('${c.id}')">${c.quoteConfirmed ? '取消確認' : '✓ 飼主已確認報價'}</button></div>`;
+      <button class="btn ${c.quoteConfirmed ? 'sec' : ''}" ${c.planId ? '' : 'disabled'} onclick="A.toggleQuote('${c.id}')">${c.quoteConfirmed ? '取消確認' : ico('check') + ' 飼主已確認報價'}</button></div>`;
 }
 A.toggleQuote = id => { const c = getCase(id); c.quoteConfirmed = !c.quoteConfirmed; addLog(c, c.quoteConfirmed ? `飼主確認報價 ${money(billTotal(c))}` : '取消報價確認'); save(); render(); };
 function addonEditor(c) {
   return `<div class="sub"><h4>加購品</h4>
-    ${c.addons.length ? `<table>${c.addons.map(a => { const ad = addon(a.addonId); return `<tr><td>${ad.icon || ''} ${esc(ad.name)} <span class="badge">${ad.cat}</span>${ad.outsourced ? '<span class="badge amber">委外</span>' : ''}${a.online ? '<span class="badge blue">線上商城</span>' : ''}</td><td style="width:70px"><input type="number" min="1" value="${a.qty}" style="width:56px" ${a.online ? 'disabled' : ''} onchange="A.addonQty('${c.id}','${a.lineId}',this.value)"></td><td class="num">${money(ad.price * a.qty)}</td><td>${a.online ? '' : `<button class="btn ghost sm" onclick="A.addonDel('${c.id}','${a.lineId}')">移除</button>`}</td></tr>`; }).join('')}</table>` : '<div class="muted small">尚無</div>'}
+    ${c.addons.length ? `<table>${c.addons.map(a => { const ad = addon(a.addonId); return `<tr><td>${ico(ad.icon)} ${esc(ad.name)} <span class="badge">${ad.cat}</span>${ad.outsourced ? '<span class="badge amber">委外</span>' : ''}${a.online ? '<span class="badge blue">線上商城</span>' : ''}</td><td style="width:70px"><input type="number" min="1" value="${a.qty}" style="width:56px" ${a.online ? 'disabled' : ''} onchange="A.addonQty('${c.id}','${a.lineId}',this.value)"></td><td class="num">${money(ad.price * a.qty)}</td><td>${a.online ? '' : `<button class="btn ghost sm" onclick="A.addonDel('${c.id}','${a.lineId}')">移除</button>`}</td></tr>`; }).join('')}</table>` : '<div class="muted small">尚無</div>'}
     <div class="row" style="margin-top:8px"><select id="addonPick">${ADDON_CATS.map(cat => `<optgroup label="${cat}">${S.addons.filter(a => a.cat === cat).map(a => opt(a.id, `${a.name}（${money(a.price)}）`)).join('')}</optgroup>`).join('')}</select><button class="btn sec sm" onclick="A.addonAdd('${c.id}')">＋ 加入</button></div></div>`;
 }
 A.addonAdd = id => { const c = getCase(id); const ad = addon($('#addonPick').value); addAddon(c, ad.id); addLog(c, `加購 ${ad.name}`); if (stageIdx(c.status) >= stageIdx('s5')) syncSubOrders(c); save(); render(); };
@@ -340,12 +340,12 @@ function panelS2(c) {
         <label class="fld" style="grid-column:span 2"><span>接體地點</span><input id="puAddr" value="${esc(p.address || c.customer.address)}" ${p.doneAt ? 'disabled' : ''}></label>
       </div>
       ${p.doneAt ? '' : `<div class="row" style="margin-top:8px"><button class="btn" onclick="A.dispatch('${c.id}')">依班表自動派單</button><span class="muted small">或指定司機</span><select onchange="A.setDriver('${c.id}',this.value)">${staffOpts('司機', p.driverId, p.date)}</select></div>`}
-      ${p.driverId ? `<div class="okbox" style="margin-top:8px">🚐 ${p.date} ${PICKUP_SLOTS[p.slot].name}・司機 <b>${staffName(p.driverId)}</b>${mates.length ? `<br>併車路線（${mates.length + 1}/${ROUTE_CAP} 點）：${[c, ...mates].map(x => `${esc(x.pet.name)}（${esc(x.pickup.address)}）`).join(' → ')}` : '・單點接體'}</div>` : ''}
-      ${p.driverId && !p.doneAt ? `<div class="row end"><button class="btn" onclick="A.pickupDone('${c.id}')">✓ 完成接體</button></div>` : ''}
+      ${p.driverId ? `<div class="okbox" style="margin-top:8px">${ico('truck')} ${p.date} ${PICKUP_SLOTS[p.slot].name}・司機 <b>${staffName(p.driverId)}</b>${mates.length ? `<br>併車路線（${mates.length + 1}/${ROUTE_CAP} 點）：${[c, ...mates].map(x => `${esc(x.pet.name)}（${esc(x.pickup.address)}）`).join(' → ')}` : '・單點接體'}</div>` : ''}
+      ${p.driverId && !p.doneAt ? `<div class="row end"><button class="btn" onclick="A.pickupDone('${c.id}')">${ico('check')} 完成接體</button></div>` : ''}
       ${p.doneAt ? `<div class="small muted">已於 ${nice(p.doneAt)} 完成接體</div>` : ''}
     </div>
     <div class="sub"><h4>② 掃碼入冰櫃（${FREE_FREEZER_DAYS} 日免費計時）</h4>
-      ${c.freezer?.inAt ? `<div class="okbox">❄️ 冰櫃 ${pad(c.freezer.slot)} 號・入櫃 ${nice(c.freezer.inAt)}・第 ${fd} 天${fd > FREE_FREEZER_DAYS ? `（已計費 ${money(freezerFee(c))}）` : `（免費期剩 ${FREE_FREEZER_DAYS - fd} 天）`}</div>`
+      ${c.freezer?.inAt ? `<div class="okbox">${ico('snow')} 冰櫃 ${pad(c.freezer.slot)} 號・入櫃 ${nice(c.freezer.inAt)}・第 ${fd} 天${fd > FREE_FREEZER_DAYS ? `（已計費 ${money(freezerFee(c))}）` : `（免費期剩 ${FREE_FREEZER_DAYS - fd} 天）`}</div>`
       : `<div class="row"><select id="fzSlot">${free.map(n => opt(n, `冰櫃 ${pad(n)} 號`)).join('')}</select><input id="fzScan" placeholder="掃描或輸入條碼" class="mono" style="width:190px" onkeydown="if(event.key==='Enter')A.freezerIn('${c.id}')"><button class="btn" ${p.doneAt ? '' : 'disabled'} onclick="A.freezerIn('${c.id}')">核對並入櫃</button></div>
         <div class="small muted" style="margin-top:4px">${p.doneAt ? `示範用：本案條碼 <a href="javascript:void(0)" class="mono" onclick="document.getElementById('fzScan').value='${c.code}'">${c.code}</a>（點一下填入）` : '完成接體後才能入櫃'}</div>`}
     </div>
@@ -366,7 +366,7 @@ A.setDriver = (id, v) => { const c = getCase(id); if (!v) return; const date = $
 A.pickupDone = id => { const c = getCase(id); c.pickup.doneAt = nowDT(); addLog(c, '完成接體'); save(); render(); };
 A.freezerIn = id => {
   const c = getCase(id); const scan = $('#fzScan').value;
-  if (!verifyScan(c, scan)) { toast('❌ 條碼不符！請確認是否為本案件的遺體袋'); addLog(c, `入櫃掃碼失敗（輸入：${scan || '空白'}）`); onScanMismatch(c, '入冰櫃', scan); save(); return; }
+  if (!verifyScan(c, scan)) { toast('條碼不符！請確認是否為本案件的遺體袋', 'x'); addLog(c, `入櫃掃碼失敗（輸入：${scan || '空白'}）`); onScanMismatch(c, '入冰櫃', scan); save(); return; }
   c.freezer = { slot: +$('#fzSlot').value, inAt: nowDT() }; addLog(c, `掃碼核對成功，入冰櫃 ${pad(c.freezer.slot)} 號`); save(); render();
 };
 
@@ -383,18 +383,18 @@ function panelS3(c) {
         <label class="fld"><span>場地</span><select id="cerHall" ${cer.doneAt ? 'disabled' : ''}>${S.resources.filter(r => r.type === 'hall').map(r => opt(r.id, r.name, cer.hallId)).join('')}</select></label>
         <label class="fld"><span>禮儀師（留空＝自動派）</span><select id="cerStaff" ${cer.doneAt ? 'disabled' : ''}>${staffOpts('禮儀師', cer.staffIds?.[0], start.slice(0, 10) || today())}</select></label>
       </div>
-      ${cer.doneAt ? '' : `<div class="row" style="margin-top:8px"><button class="btn sec" onclick="A.suggestCer('${c.id}')">建議最近可用時段</button><span class="sp"></span><button class="btn" onclick="A.lockCer('${c.id}')">${locked ? '更新鎖定' : '🔒 鎖定'}</button></div>`}
+      ${cer.doneAt ? '' : `<div class="row" style="margin-top:8px"><button class="btn sec" onclick="A.suggestCer('${c.id}')">建議最近可用時段</button><span class="sp"></span><button class="btn" onclick="A.lockCer('${c.id}')">${locked ? '更新鎖定' : ico('lock') + ' 鎖定'}</button></div>`}
       <div id="cerMsg"></div>
-      ${locked ? `<div class="okbox">🕯 ${nice(cer.start)}・${resource(cer.hallId)?.name}・${cer.staffIds.map(staffName).join('、')}</div>` : ''}
+      ${locked ? `<div class="okbox">${ico('candle')} ${nice(cer.start)}・${resource(cer.hallId)?.name}・${cer.staffIds.map(staffName).join('、')}</div>` : ''}
     </div>
     <div class="sub"><h4>② 儀式前 1–3 天自動派工美容</h4>
-      ${g ? `<div class="${g.doneAt ? 'okbox' : 'infobox'}">✂️ ${nice(g.start)}・美容師 <b>${staffName(g.groomerId)}</b>${g.doneAt ? `・已完成 ${nice(g.doneAt).slice(5)}` : ''}</div>${g.doneAt ? '' : `<div class="row end"><button class="btn" onclick="A.groomDone('${c.id}')">✓ 美容完成</button></div>`}` : '<div class="muted small">鎖定儀式後自動派工</div>'}
+      ${g ? `<div class="${g.doneAt ? 'okbox' : 'infobox'}">${ico('scissors')} ${nice(g.start)}・美容師 <b>${staffName(g.groomerId)}</b>${g.doneAt ? `・已完成 ${nice(g.doneAt).slice(5)}` : ''}</div>${g.doneAt ? '' : `<div class="row end"><button class="btn" onclick="A.groomDone('${c.id}')">${ico('check')} 美容完成</button></div>`}` : '<div class="muted small">鎖定儀式後自動派工</div>'}
     </div>
     <div class="sub"><h4>③ 儀式備品檢核</h4>
       <div class="row">${Object.entries(CHECK_ITEMS).map(([k, l]) => `<label><input type="checkbox" ${cer.checklist?.[k] ? 'checked' : ''} ${locked ? '' : 'disabled'} onchange="A.cerCheck('${c.id}','${k}',this.checked)"> ${l}</label>`).join('')}</div>
     </div>
     <div class="sub"><h4>④ 告別式</h4>
-      ${cer.doneAt ? `<div class="okbox">已於 ${nice(cer.doneAt)} 完成</div>` : `<div class="row"><span class="muted small">當天請於右側收費（含外購紙紮代燒費）並開立電子發票</span><span class="sp"></span><button class="btn" ${locked && g?.doneAt && Object.keys(CHECK_ITEMS).every(k => cer.checklist?.[k]) ? '' : 'disabled'} onclick="A.cerDone('${c.id}')">✓ 告別式完成</button></div>`}
+      ${cer.doneAt ? `<div class="okbox">已於 ${nice(cer.doneAt)} 完成</div>` : `<div class="row"><span class="muted small">當天請於右側收費（含外購紙紮代燒費）並開立電子發票</span><span class="sp"></span><button class="btn" ${locked && g?.doneAt && Object.keys(CHECK_ITEMS).every(k => cer.checklist?.[k]) ? '' : 'disabled'} onclick="A.cerDone('${c.id}')">${ico('check')} 告別式完成</button></div>`}
     </div>
     ${addonEditor(c)}`;
 }
@@ -420,13 +420,13 @@ A.lockCer = id => {
     if (!worksOn(st, start)) errs.push(`${st.name} ${dowLabel(start)}沒有排班`);
     staffConflicts(sid, start, end, c.id, 'ceremony').forEach(e => errs.push(`${st.name} 同時段已有「${e.c.pet.name}」${EV_LABEL[e.kind]}`));
   } else { const st = autoStaff('禮儀師', start, end, c.id, 'ceremony'); if (st) sid = st.id; else errs.push('此時段沒有可派的禮儀師'); }
-  if (errs.length) { $('#cerMsg').innerHTML = `<div class="errbox">❌ 撞期，無法鎖定：<br>${errs.map(esc).join('<br>')}</div>`; return; }
+  if (errs.length) { $('#cerMsg').innerHTML = `<div class="errbox">${ico('x')} 撞期，無法鎖定：<br>${errs.map(esc).join('<br>')}</div>`; return; }
   c.ceremony = Object.assign(c.ceremony, { start, hallId, staffIds: [sid] }); c.owners.s3 = sid;
   addLog(c, `鎖定告別式 ${nice(start)}・${resource(hallId).name}・${staffName(sid)}`);
   if (!c.groom?.doneAt) {
     const g = autoGroom(c);
     if (g) { c.groom = g; addLog(c, `自動派工美容 ${nice(g.start)} → ${staffName(g.groomerId)}`, '系統'); }
-    else { c.groom = null; toast('⚠️ 找不到可派的美容師，請至班表調整'); }
+    else { c.groom = null; toast('找不到可派的美容師，請至班表調整', 'alert'); }
   }
   notify(c, `${c.pet.name}的告別式已安排在 ${nice(start)}，地點 ${resource(hallId).name}。`);
   onCeremonyLocked(c);
@@ -440,27 +440,27 @@ function panelS4(c) {
   const a = c.aqua || {}; const b = c.bone || {}; const pr = c.processing;
   const urn = c.addons.map(x => addon(x.addonId)).find(x => x?.cat === '骨灰罐');
   return `<div class="sub"><h4>① 鎖定水化機台（${DUR.aqua / 60} 小時，防撞期）</h4>
-      ${a.startedAt ? `<div class="okbox">💧 ${resource(a.machineId)?.name}・${nice(a.start)}・技師 ${staffName(a.techId)}</div>` : `
+      ${a.startedAt ? `<div class="okbox">${ico('drop')} ${resource(a.machineId)?.name}・${nice(a.start)}・技師 ${staffName(a.techId)}</div>` : `
       <div class="form-grid">
         <label class="fld"><span>開始時間</span><input type="datetime-local" id="aqStart" value="${a.start || ''}"></label>
         <label class="fld"><span>機台</span><select id="aqMachine">${S.resources.filter(r => r.type === 'machine').map(r => opt(r.id, r.name, a.machineId)).join('')}</select></label>
         <label class="fld"><span>技師（留空＝自動派）</span><select id="aqTech">${staffOpts('水化技師', a.techId, (a.start || today()).slice(0, 10))}</select></label>
       </div>
-      <div class="row" style="margin-top:8px"><button class="btn sec" onclick="A.suggestAqua('${c.id}')">建議最近可用時段</button><span class="sp"></span><button class="btn" onclick="A.lockAqua('${c.id}')">${a.machineId ? '更新鎖定' : '🔒 鎖定機台'}</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn sec" onclick="A.suggestAqua('${c.id}')">建議最近可用時段</button><span class="sp"></span><button class="btn" onclick="A.lockAqua('${c.id}')">${a.machineId ? '更新鎖定' : ico('lock') + ' 鎖定機台'}</button></div>
       <div id="aqMsg"></div>
       ${a.machineId ? `<div class="okbox">已鎖定：${resource(a.machineId)?.name}・${nice(a.start)}・${staffName(a.techId)}</div>` : ''}`}
     </div>
     <div class="sub"><h4>② 掃碼核對 → 執行水化</h4>
       ${a.doneAt ? `<div class="okbox">已完成：${nice(a.startedAt)} – ${nice(a.doneAt).slice(11)}</div>`
-      : a.startedAt ? `<div class="infobox">水化進行中（開始於 ${nice(a.startedAt)}）</div><div class="row end"><button class="btn" onclick="A.aquaDone('${c.id}')">✓ 水化完成</button></div>`
+      : a.startedAt ? `<div class="infobox">水化進行中（開始於 ${nice(a.startedAt)}）</div><div class="row end"><button class="btn" onclick="A.aquaDone('${c.id}')">${ico('check')} 水化完成</button></div>`
       : `<div class="row"><input id="aqScan" class="mono" placeholder="掃描遺體袋條碼" style="width:200px" onkeydown="if(event.key==='Enter')A.aquaStart('${c.id}')"><button class="btn" ${a.machineId ? '' : 'disabled'} onclick="A.aquaStart('${c.id}')">核對並開始水化</button></div>
          <div class="small muted" style="margin-top:4px">${a.machineId ? `示範用：<a href="javascript:void(0)" class="mono" onclick="document.getElementById('aqScan').value='${c.code}'">${c.code}</a>（點一下填入）；開始後自動登記出冰櫃` : '請先鎖定機台'}</div>`}
     </div>
     <div class="sub"><h4>③ 骨骼確認</h4>
-      ${b.confirmedAt ? `<div class="okbox">✓ ${b.method === '線上' ? '飼主線上確認' : '飼主現場撿骨確認'}・${nice(b.confirmedAt)}</div>`
+      ${b.confirmedAt ? `<div class="okbox">${ico('check')} ${b.method === '線上' ? '飼主線上確認' : '飼主現場撿骨確認'}・${nice(b.confirmedAt)}</div>`
       : !a.doneAt ? '<div class="muted small">水化完成後進行</div>'
       : `<div class="row"><label><input type="radio" name="bm" ${b.method === '現場' ? 'checked' : ''} onchange="A.boneMethod('${c.id}','現場')"> 飼主到場撿骨</label><label><input type="radio" name="bm" ${b.method === '線上' ? 'checked' : ''} onchange="A.boneMethod('${c.id}','線上')"> 線上確認（傳骨骼照片）</label></div>
-        ${b.method === '現場' ? `<div class="row end"><button class="btn" onclick="A.boneConfirm('${c.id}')">✓ 飼主現場確認完成</button></div>` : ''}
+        ${b.method === '現場' ? `<div class="row end"><button class="btn" onclick="A.boneConfirm('${c.id}')">${ico('check')} 飼主現場確認完成</button></div>` : ''}
         ${b.method === '線上' ? (b.requestedAt ? `<div class="infobox">已於 ${nice(b.requestedAt)} 傳送確認連結，等待飼主在進度頁按下確認。</div><div class="row end"><button class="btn sec sm" onclick="A.boneConfirm('${c.id}')">飼主以電話確認（代為登記）</button></div>` : `<div class="row end"><button class="btn" ${c.photos.length ? '' : 'disabled'} onclick="A.boneRequest('${c.id}')">傳送骨骼照片請飼主確認</button></div><div class="small muted">請先於下方上傳骨骼排列照片</div>`) : ''}`}
     </div>
     <div class="sub"><h4>④ 清洗排列 → 骨灰磨粉入罐</h4>
@@ -484,13 +484,13 @@ A.lockAqua = id => {
   resourceConflicts(mid, start, end, c.id, 'aqua').forEach(e => errs.push(`${resource(mid).name} 已排「${e.c.pet.name}」（${nice(e.start).slice(5)}–${hm(e.end)}）`));
   if (tid) { const st = staff(tid); if (!worksOn(st, start)) errs.push(`${st.name} ${dowLabel(start)}沒有排班`); staffConflicts(tid, start, end, c.id, 'aqua').forEach(e => errs.push(`${st.name} 同時段已有「${e.c.pet.name}」${EV_LABEL[e.kind]}`)); }
   else { const st = autoStaff('水化技師', start, end, c.id, 'aqua'); if (st) tid = st.id; else errs.push('此時段沒有可派的水化技師'); }
-  if (errs.length) { $('#aqMsg').innerHTML = `<div class="errbox">❌ 撞期，無法鎖定：<br>${errs.map(esc).join('<br>')}</div>`; return; }
+  if (errs.length) { $('#aqMsg').innerHTML = `<div class="errbox">${ico('x')} 撞期，無法鎖定：<br>${errs.map(esc).join('<br>')}</div>`; return; }
   c.aqua = { machineId: mid, start, techId: tid }; c.owners.s4 = tid;
   addLog(c, `鎖定 ${resource(mid).name} ${nice(start)}・技師 ${staffName(tid)}`); onAquaLocked(c); save(); render();
 };
 A.aquaStart = id => {
   const c = getCase(id); const scan = $('#aqScan').value;
-  if (!verifyScan(c, scan)) { toast('❌ 條碼不符！禁止開始水化'); addLog(c, `水化前掃碼失敗（輸入：${scan || '空白'}）`); onScanMismatch(c, '水化前', scan); save(); return; }
+  if (!verifyScan(c, scan)) { toast('條碼不符！禁止開始水化', 'x'); addLog(c, `水化前掃碼失敗（輸入：${scan || '空白'}）`); onScanMismatch(c, '水化前', scan); save(); return; }
   c.aqua.startedAt = nowDT(); if (c.freezer && !c.freezer.outAt) c.freezer.outAt = nowDT();
   addLog(c, `掃碼核對成功，${resource(c.aqua.machineId).name} 開始水化；出冰櫃（共 ${freezerDays(c)} 天）`); save(); render();
 };
@@ -507,12 +507,12 @@ function panelS5(c) {
     </div>
     <div class="sub"><h4>② 返家安排</h4>
       <div class="row">${RET_METHODS.map(m => `<label><input type="radio" name="ret" ${r.method === m ? 'checked' : ''} onchange="A.retMethod('${c.id}','${m}')"> ${m}</label>`).join('')}</div>
-      ${r.method === '司機送回' ? `<div class="row" style="margin-top:8px"><input type="datetime-local" id="retStart" value="${r.start || ''}"><button class="btn sec" onclick="A.retDispatch('${c.id}')">依班表派司機</button></div>${r.driverId ? `<div class="okbox">🏠 ${nice(r.start)} 由 ${staffName(r.driverId)} 送回 ${esc(c.customer.address)}</div>` : ''}` : ''}
+      ${r.method === '司機送回' ? `<div class="row" style="margin-top:8px"><input type="datetime-local" id="retStart" value="${r.start || ''}"><button class="btn sec" onclick="A.retDispatch('${c.id}')">依班表派司機</button></div>${r.driverId ? `<div class="okbox">${ico('home')} ${nice(r.start)} 由 ${staffName(r.driverId)} 送回 ${esc(c.customer.address)}</div>` : ''}` : ''}
       ${r.method === '宅配' ? `<div class="row" style="margin-top:8px"><input placeholder="宅配單號" value="${esc(r.tracking || '')}" onchange="A.setF('${c.id}','ret.tracking',this.value)"></div>` : ''}
       ${r.method === '自取' ? `<div class="row" style="margin-top:8px"><span class="muted small">約定取件日</span><input type="date" value="${r.date || ''}" onchange="A.setF('${c.id}','ret.date',this.value)"></div>` : ''}
     </div>
     <div class="sub"><h4>③ 簽收</h4>
-      ${c.sign?.at ? `<div class="okbox">✓ ${esc(c.sign.by)} 於 ${nice(c.sign.at)} 簽收</div>` : `<div class="row"><input id="signer" placeholder="簽收人姓名" value="${esc(c.customer.name)}"><button class="btn" ${r.method ? '' : 'disabled'} onclick="A.sign('${c.id}')">✓ 簽收</button></div>`}
+      ${c.sign?.at ? `<div class="okbox">${ico('check')} ${esc(c.sign.by)} 於 ${nice(c.sign.at)} 簽收</div>` : `<div class="row"><input id="signer" placeholder="簽收人姓名" value="${esc(c.customer.name)}"><button class="btn" ${r.method ? '' : 'disabled'} onclick="A.sign('${c.id}')">${ico('check')} 簽收</button></div>`}
       ${c.hospitalId ? `<div class="small muted" style="margin-top:6px">結案時將自動計入特約醫院分潤：${hospital(c.hospitalId).name} ${hospital(c.hospitalId).share}% × 方案金額 ${money(planPrice(c))} = ${money(planPrice(c) * hospital(c.hospitalId).share / 100)}</div>` : ''}
     </div>`;
 }
@@ -548,17 +548,17 @@ function viewCalendar() {
   const routes = d => {
     const g = {};
     ev.filter(e => e.kind === 'pickup' && e.start.startsWith(d)).forEach(e => { const k = e.c.pickup.slot + '|' + e.c.pickup.driverId; (g[k] ||= []).push(e.c); });
-    return Object.entries(g).sort().map(([k, cs]) => { const [slot, did] = k.split('|'); return `<div class="ev pickup">🚐 ${PICKUP_SLOTS[slot].name.split(' ')[0]} ${staffName(did)}（${cs.length}/${ROUTE_CAP}）<br>${cs.map(x => `<a href="#/case/${x.id}" onclick="event.stopPropagation()">${esc(x.pet.name)}</a>`).join(' → ')}</div>`; }).join('');
+    return Object.entries(g).sort().map(([k, cs]) => { const [slot, did] = k.split('|'); return `<div class="ev pickup">${ico('truck')} ${PICKUP_SLOTS[slot].name.split(' ')[0]} ${staffName(did)}（${cs.length}/${ROUTE_CAP}）<br>${cs.map(x => `<a href="#/case/${x.id}" onclick="event.stopPropagation()">${esc(x.pet.name)}</a>`).join(' → ')}</div>`; }).join('');
   };
   const sel = UI.day; const sev = dayEv(sel);
-  const rows = [...S.resources.map(r => ({ lab: (r.type === 'machine' ? '💧 ' : '🕯 ') + r.name, list: sev.filter(e => e.res === r.id), off: false })),
+  const rows = [...S.resources.map(r => ({ lab: ico(r.type === 'machine' ? 'drop' : 'candle') + ' ' + r.name, list: sev.filter(e => e.res === r.id), off: false })),
     ...S.staff.filter(s => s.role !== '管理者' && s.role !== '客服').map(s => ({ lab: `${s.name} <span class="muted small">${s.role}</span>`, list: sev.filter(e => e.staff.includes(s.id)), off: !worksOn(s, sel) }))];
   const pos = e => { const s = parseDT(e.start), en = parseDT(e.end); const m0 = 8 * 60, span = 13 * 60; const a = Math.max(0, s.getHours() * 60 + s.getMinutes() - m0), b = Math.min(span, en.getHours() * 60 + en.getMinutes() - m0 + (en.getDate() !== s.getDate() ? 24 * 60 : 0)); return `left:${a / span * 100}%;width:${Math.max(2, (b - a) / span * 100)}%`; };
   return adminShell('calendar', `
     <div class="page-head"><div><h1>行事曆與自動派工</h1><div class="muted">所有排程由案件推導；鎖定時段時會檢查場地、機台與人員班表，撞期即擋下</div></div><span class="sp"></span>
-      <button class="btn sec" onclick="UI.week=fmtDate(addDays(parseDate('${days[0]}'),-7));render()">← 上週</button>
+      <button class="btn sec" onclick="UI.week=fmtDate(addDays(parseDate('${days[0]}'),-7));render()">${ico('left')} 上週</button>
       <button class="btn sec" onclick="UI.week=null;UI.day=today();render()">本週</button>
-      <button class="btn sec" onclick="UI.week=fmtDate(addDays(parseDate('${days[0]}'),7));render()">下週 →</button></div>
+      <button class="btn sec" onclick="UI.week=fmtDate(addDays(parseDate('${days[0]}'),7));render()">下週 ${ico('right')}</button></div>
     <div class="legend" style="margin-bottom:8px">${Object.entries(EV_LABEL).map(([k, l]) => `<span><i class="bar ${k}" style="position:static;display:inline-block"></i>${l}</span>`).join('')}</div>
     <div class="week">${days.map(d => `<div class="day ${d === today() ? 'today' : ''} ${d === sel ? 'sel' : ''}" onclick="UI.day='${d}';UI.week='${days[0]}';render()">
       <div class="dh">${d.slice(5)} ${dowLabel(d)}</div>${routes(d)}${dayEv(d).map(evLine).filter(Boolean).join('')}</div>`).join('')}</div>
@@ -596,8 +596,8 @@ function viewCatalog() {
       ${S.plans.map((p, i) => `<tr><td><input value="${esc(p.name)}" onchange="A.cat('plans',${i},'name',this.value)"></td><td><input value="${esc(p.desc)}" style="width:100%" onchange="A.cat('plans',${i},'desc',this.value)"></td>
         ${['base', 'baseKg', 'perKg'].map(k => `<td class="num"><input type="number" value="${p[k]}" style="width:90px" onchange="A.cat('plans',${i},'${k}',+this.value)"></td>`).join('')}</tr>`).join('')}</table></div>
     <div class="card"><h3>加購品 <span class="sp"></span><button class="btn sec sm" onclick="A.addAddonItem()">＋ 新增品項</button></h3>
-      <table><tr><th></th><th>名稱</th><th>分類</th><th class="num">價格</th><th>委外</th><th>廠商</th><th>上架官網商城</th></tr>
-      ${S.addons.map((a, i) => `<tr><td><input value="${esc(a.icon || '')}" style="width:40px" onchange="A.cat('addons',${i},'icon',this.value)"></td><td><input value="${esc(a.name)}" onchange="A.cat('addons',${i},'name',this.value)"></td>
+      <table><tr><th>圖示</th><th>名稱</th><th>分類</th><th class="num">價格</th><th>委外</th><th>廠商</th><th>上架官網商城</th></tr>
+      ${S.addons.map((a, i) => `<tr><td class="nowrap">${ico(a.icon)} <select onchange="A.cat('addons',${i},'icon',this.value)">${Object.entries(ADDON_ICONS).map(([k, l]) => opt(k, l, a.icon)).join('')}</select></td><td><input value="${esc(a.name)}" onchange="A.cat('addons',${i},'name',this.value)"></td>
         <td><select onchange="A.cat('addons',${i},'cat',this.value)">${ADDON_CATS.map(c => opt(c, c, a.cat)).join('')}</select></td>
         <td class="num"><input type="number" value="${a.price}" style="width:90px" onchange="A.cat('addons',${i},'price',+this.value)"></td>
         <td><input type="checkbox" ${a.outsourced ? 'checked' : ''} onchange="A.cat('addons',${i},'outsourced',this.checked)"></td>
@@ -606,7 +606,7 @@ function viewCatalog() {
       <p class="small muted">「紀念品＋委外」會在進入第 5 階段時自動開立子單追蹤；「紙紮代燒」為外購代燒費，與服務一起開立發票。</p></div>`);
 }
 A.cat = (list, i, k, v) => { S[list][i][k] = v; save(); render(); };
-A.addAddonItem = () => { S.addons.push({ id: 'a' + uid(), name: '新品項', cat: '紀念品', price: 0, outsourced: false, shop: false, icon: '🎁' }); save(); render(); };
+A.addAddonItem = () => { S.addons.push({ id: 'a' + uid(), name: '新品項', cat: '紀念品', price: 0, outsourced: false, shop: false, icon: 'gift' }); save(); render(); };
 
 /* ---------- 營運報表 ---------- */
 function viewReports() {
@@ -692,9 +692,9 @@ function viewLine(sel) {
     if (a === 'open') return c ? `<a class="lbtn" href="#/case/${c.id}">開啟案件</a>` : '';
     if (a === 'ack') return m.ackAt ? '' : `<button class="lbtn" onclick="A.lineAck('${m.id}')">收到</button>`;
     const q = QUICK[a]; if (!q || !c) return '';
-    return q.ok(c) ? `<button class="lbtn primary" onclick="A.lineQuick('${m.id}','${a}')">${q.label}</button>` : `<button class="lbtn" disabled>${q.label.replace('✓ ', '')}・已完成</button>`;
+    return q.ok(c) ? `<button class="lbtn primary" onclick="A.lineQuick('${m.id}','${a}')">${ico('check')} ${q.label}</button>` : `<button class="lbtn" disabled>${q.label}・已完成</button>`;
   };
-  const card = m => `<div class="lmsg k-${m.kind}"><div class="lt">${NOTIFY_KIND[m.kind]}</div><div class="lh">${esc(m.title)}</div>${m.body ? `<div class="lb">${link(m.body)}</div>` : ''}
+  const card = m => `<div class="lmsg k-${m.kind}"><div class="lt">${ico(NOTIFY_ICON[m.kind])} ${NOTIFY_KIND[m.kind]}</div><div class="lh">${esc(m.title)}</div>${m.body ? `<div class="lb">${link(m.body)}</div>` : ''}
     <div class="lbtns">${m.actions.map(a => btn(m, a)).join('')}</div>
     <div class="lw">${nice(m.at).slice(5)}${m.needAck ? (m.ackAt ? `・已回覆收到 ${hm(m.ackAt)}` : '・<b>尚未回覆</b>') : ''}${m.escalatedAt ? '・已上報店長' : ''}</div></div>`;
   return adminShell('line', `
@@ -704,20 +704,20 @@ function viewLine(sel) {
       <div class="phone"><div class="ph-head"><div><b>安息水化・工作通知</b><div class="small">${esc(S.channel)}・${esc(st.name)} 的手機</div></div></div>
         <div class="ph-body" id="phBody">${msgs.map(card).join('') || '<div class="empty small">還沒有收到通知</div>'}</div></div>
       <div>
-        <div class="card"><h3>⏱ 自動排程（模擬後端 cron）</h3>
+        <div class="card"><h3>${ico('clock')} 自動排程（模擬後端 cron）</h3>
           <table><tr><th>排程</th><th>頻率</th><th>上次執行</th><th></th></tr>
           ${Object.entries(JOBS).map(([k, j]) => `<tr><td>${j.name}</td><td class="small">${j.when}</td><td class="small">${S.jobs[k] ? `${nice(S.jobs[k].at).slice(5)}<br>發出 ${S.jobs[k].n} 則` : '—'}</td><td><button class="btn sec sm" onclick="A.runJob('${k}')">立即執行</button></td></tr>`).join('')}</table>
           <p class="small muted">開著這個頁面時，每分鐘會自動跑「提醒／逾期／上報」；「明日行程」只在 20:00 之後自動發。同一件事不會重複推播。</p>
           <div class="row"><span class="small">未回應上報門檻</span><select onchange="S.escalateMin=+this.value;save();render()">${[30, 15, 5, 1].map(v => opt(v, v + ' 分鐘' + (v === 1 ? '（示範用）' : ''), S.escalateMin)).join('')}</select></div>
         </div>
-        <div class="card"><h3>📊 推播量與費用估算</h3>
+        <div class="card"><h3>${ico('chart')} 推播量與費用估算</h3>
           <div class="row" style="margin-bottom:8px"><span class="small">通道</span><select onchange="S.channel=this.value;save();render()">${['LINE 官方帳號', 'LINE WORKS'].map(v => opt(v, v, S.channel)).join('')}</select></div>
           <div>本月已推播 <b>${stats.n}</b> 則，照目前速度整月約 <b>${stats.projected}</b> 則。</div>
           ${S.channel === 'LINE 官方帳號'
             ? `<div class="infobox">建議方案：<b>${stats.plan.name}</b>${stats.plan.fee ? `（NT$${stats.plan.fee.toLocaleString()}／月，未稅，${stats.plan.quota.toLocaleString()} 則）` : `（免費，${stats.plan.quota} 則）`}<br><span class="small">主動推播按收件人數計則，回覆訊息不計。費率為 2026-11-01 起的台灣方案。</span></div>`
             : `<div class="infobox">LINE WORKS 依「人數 × 月費」計費，不按則數；台灣價格未公開，需向代理商詢價。員工需另裝 LINE WORKS App。</div>`}
         </div>
-        <div class="card"><h3>📅 個人行事曆</h3>
+        <div class="card"><h3>${ico('calendar')} 個人行事曆</h3>
           <p class="small muted">每個派工都會同步到員工手機的行事曆，開始前 1 小時跳提醒。正式版提供每人專屬的訂閱網址，加入一次之後自動更新；原型先用下載檔示範。</p>
           <button class="btn sec" onclick="A.ics('${sel}')">下載 ${esc(st.name)} 的行事曆（.ics）</button>
         </div>

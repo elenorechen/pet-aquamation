@@ -6,7 +6,7 @@ const P = {};
 
 function portalShell(active, inner) {
   const nav = [['home', '首頁'], ['consult', '線上諮詢預約'], ['track', '案件進度查詢']];
-  return `<div class="portal"><div class="p-nav"><span class="logo">🌿 安息水化・寵物生命紀念</span><span class="sp"></span>
+  return `<div class="portal"><div class="p-nav"><span class="logo">${ico('leaf')} 安息水化・寵物生命紀念</span><span class="sp"></span>
     ${nav.map(([k, l]) => `<a href="#/p/${k}" class="${active === k ? 'on' : ''}">${l}</a>`).join('')}</div>${inner}
     <p class="small muted" style="text-align:center;margin-top:40px">這是飼主看到的前台示範頁面（品牌名稱為暫定）</p></div>`;
 }
@@ -85,19 +85,19 @@ function pCase(id) {
       <div class="p-steps">${steps.map(s => { const i = stageIdx(s.key); return `<div class="${i < si ? 'done' : i === si ? 'cur' : ''}">${s.short}</div>`; }).join('')}</div>
       <div class="infobox" style="background:#f6efe6;color:#5a4a3a">目前：<b>${stage(c.status).name}</b>${pStatusLine(c)}</div>
     </div>
-    ${bonePending ? `<div class="pcard" style="border-color:#c9a27c"><h3>🦴 請確認${esc(c.pet.name)}的骨骼</h3><p class="muted">我們已細心清理並排列骨骼，請查看下方照片。確認無誤後，我們將進行磨粉入罐。</p>
+    ${bonePending ? `<div class="pcard" style="border-color:#c9a27c"><h3>${ico('bone')} 請確認${esc(c.pet.name)}的骨骼</h3><p class="muted">我們已細心清理並排列骨骼，請查看下方照片。確認無誤後，我們將進行磨粉入罐。</p>
       <div class="photos" style="margin-bottom:10px">${c.photos.slice(-2).map(p => `<figure><img src="${p.src}"><figcaption>${esc(p.caption)}</figcaption></figure>`).join('')}</div>
       <div class="row end"><button class="btn pbtn" onclick="P.boneOk('${c.id}')">確認無誤</button></div></div>` : ''}
     <div class="grid g2">
-      <div class="pcard"><h3>💬 LINE 通知紀錄</h3><div class="chat">${c.notices.map(n => `<div class="msg">${esc(n.msg)}<div class="w">${nice(n.at)}</div></div>`).join('') || '<div class="muted small">尚無訊息</div>'}</div></div>
-      <div class="pcard"><h3>📷 照片</h3>${c.photos.length ? `<div class="photos">${c.photos.map(p => `<figure onclick="openModal('<img src=&quot;${p.src}&quot; style=&quot;width:100%;border-radius:10px&quot;>')"><img src="${p.src}"><figcaption>${esc(p.caption)}</figcaption></figure>`).join('')}</div>` : '<div class="muted small">照片上傳後會出現在這裡</div>'}</div>
+      <div class="pcard"><h3>${ico('chat')} LINE 通知紀錄</h3><div class="chat">${c.notices.map(n => `<div class="msg">${esc(n.msg)}<div class="w">${nice(n.at)}</div></div>`).join('') || '<div class="muted small">尚無訊息</div>'}</div></div>
+      <div class="pcard"><h3>${ico('camera')} 照片</h3>${c.photos.length ? `<div class="photos">${c.photos.map(p => `<figure onclick="openModal('<img src=&quot;${p.src}&quot; style=&quot;width:100%;border-radius:10px&quot;>')"><img src="${p.src}"><figcaption>${esc(p.caption)}</figcaption></figure>`).join('')}</div>` : '<div class="muted small">照片上傳後會出現在這裡</div>'}</div>
     </div>
-    <div class="pcard"><h3>🧾 費用明細</h3>
+    <div class="pcard"><h3>${ico('receipt')} 費用明細</h3>
       <table>${billItems(c).map(i => `<tr><td>${esc(i.name)}</td><td class="num">${money(i.amt)}</td></tr>`).join('')}<tr><th>合計</th><th class="num">${money(billTotal(c))}</th></tr><tr><td>已付款</td><td class="num">${money(paid(c))}</td></tr></table>
       ${c.invoices.length ? `<div class="small muted" style="margin-top:6px">電子發票：${c.invoices.map(i => i.no).join('、')}</div>` : ''}</div>
-    ${canShop ? `<div class="pcard"><h3>🕯 遠距祝福商城</h3><p class="muted small">無法親自到場也能為${esc(c.pet.name)}送上心意。紙紮由我們代為焚化，紀念品完成後隨骨灰一同返家。</p>
-      <div class="shop">${shop.map(a => `<div class="it"><div class="ico">${a.icon || '🎁'}</div><b>${esc(a.name)}</b><div class="small muted">${a.cat}</div><div style="margin:6px 0">${money(a.price)}</div><button class="btn pbtn sm" onclick="P.buy('${c.id}','${a.id}')">送出心意</button></div>`).join('')}</div></div>` : ''}
-    <div class="pcard"><h3>🌿 追思紀念頁</h3><p class="muted">親友可以在這裡為${esc(c.pet.name)}留言。</p><a class="btn pbtn ghost" href="#/p/memorial/${c.id}">開啟紀念頁</a></div>`);
+    ${canShop ? `<div class="pcard"><h3>${ico('candle')} 遠距祝福商城</h3><p class="muted small">無法親自到場也能為${esc(c.pet.name)}送上心意。紙紮由我們代為焚化，紀念品完成後隨骨灰一同返家。</p>
+      <div class="shop">${shop.map(a => `<div class="it"><div class="ico">${ico(a.icon || 'gift')}</div><b>${esc(a.name)}</b><div class="small muted">${a.cat}</div><div style="margin:6px 0">${money(a.price)}</div><button class="btn pbtn sm" onclick="P.buy('${c.id}','${a.id}')">送出心意</button></div>`).join('')}</div></div>` : ''}
+    <div class="pcard"><h3>${ico('heart')} 追思紀念頁</h3><p class="muted">親友可以在這裡為${esc(c.pet.name)}留言。</p><a class="btn pbtn ghost" href="#/p/memorial/${c.id}">開啟紀念頁</a></div>`);
 }
 function pStatusLine(c) {
   const s = c.status;
@@ -112,7 +112,7 @@ function pStatusLine(c) {
 P.boneOk = id => { const c = getCase(id); c.bone.confirmedAt = nowDT(); addLog(c, '飼主於進度頁線上確認骨骼', '飼主'); onOwnerAction(c, '飼主已在線上確認骨骼，可以進行清洗排列與磨粉入罐。'); save(); render(); toast('謝謝您，我們會細心完成後續'); };
 P.buy = (id, aid) => {
   const a = addon(aid);
-  openModal(`<h2>${a.icon || ''} ${esc(a.name)}</h2><p>${money(a.price)}・${a.cat === '紙紮代燒' ? '將由專人於水化前代為焚化，並拍照回傳' : a.cat === '紀念品' ? '製作完成後隨骨灰一同返家' : '由現場人員為您完成'}</p>
+  openModal(`<h2>${ico(a.icon)} ${esc(a.name)}</h2><p>${money(a.price)}・${a.cat === '紙紮代燒' ? '將由專人於水化前代為焚化，並拍照回傳' : a.cat === '紀念品' ? '製作完成後隨骨灰一同返家' : '由現場人員為您完成'}</p>
     <label class="fld"><span>想對牠說的話（選填）</span><textarea id="buyMsg" rows="2"></textarea></label>
     <div class="row end" style="margin-top:12px"><button class="btn pbtn" onclick="P.pay('${id}','${aid}')">LINE Pay 付款（模擬）</button></div>`);
 };
@@ -159,12 +159,13 @@ function render() {
 }
 function updateBell() {
   const un = staffUnread(S.actorId);
-  $('#bell').innerHTML = `🔔${un ? `<span>${un}</span>` : ''}`;
+  $('#bell').innerHTML = `${ico('bell')}${un ? `<span>${un}</span>` : ''}`;
   $('#bell').title = `${actor().name} 的 LINE 通知（${un} 則未讀）`;
 }
 let lastHash = '';
 window.addEventListener('hashchange', () => { closeModal(); render(); if (location.hash.split('/')[1] !== lastHash.split('/')[1] || location.hash.includes('/case/')) window.scrollTo(0, 0); lastHash = location.hash; });
 document.addEventListener('DOMContentLoaded', () => {
+  $('.brand').insertAdjacentHTML('afterbegin', ico('paw'));
   load();
   $('#actor').onchange = e => { S.actorId = e.target.value; save(); render(); toast('已切換操作者：' + actor().name); };
   $('#resetBtn').onclick = () => { if (!confirm('清除目前所有資料並重新產生示範案件？')) return; localStorage.removeItem(LS_KEY); load(); location.hash = '#/dash'; render(); toast('已重置示範資料'); };

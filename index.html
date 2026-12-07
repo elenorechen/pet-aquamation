@@ -8,13 +8,13 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">🐾 寵物水化營運系統 <span class="tag">原型</span></div>
+  <div class="brand">寵物水化營運系統 <span class="tag">原型</span></div>
   <nav class="modes">
     <a href="#/dash" data-mode="admin">員工後台</a>
     <a href="#/p/home" data-mode="portal">飼主前台</a>
   </nav>
   <div class="top-right admin-only">
-    <a href="#/line" id="bell" class="bell">🔔</a>
+    <a href="#/line" id="bell" class="bell" aria-label="員工 LINE 通知"></a>
     <label class="actor">目前操作者 <select id="actor"></select></label>
     <button class="btn ghost sm" id="resetBtn" title="清除所有資料並重新產生示範案件">重置示範資料</button>
   </div>
@@ -24,6 +24,7 @@
   <div class="modal-box"><button class="x" onclick="closeModal()" aria-label="關閉">×</button><div id="modalBody"></div></div>
 </div>
 <div id="toast"></div>
+<script src="icons.js"></script>
 <script src="core.js"></script>
 <script src="notify.js"></script>
 <script src="admin.js"></script>

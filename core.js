@@ -29,7 +29,7 @@ const overlap = (aS, aE, bS, bE) => aS < bE && bS < aE;
 const getP = (o, p) => p.split('.').reduce((a, k) => a?.[k], o);
 const setP = (o, p, v) => { const ks = p.split('.'); let t = o; ks.slice(0, -1).forEach(k => { t[k] ??= {}; t = t[k]; }); t[ks.at(-1)] = v; };
 
-function toast(msg) { const d = document.createElement('div'); d.textContent = msg; $('#toast').appendChild(d); setTimeout(() => d.remove(), 2600); }
+function toast(msg, icon) { const d = document.createElement('div'); if (icon) d.innerHTML = ico(icon); d.append(msg); $('#toast').appendChild(d); setTimeout(() => d.remove(), 2600); }
 function openModal(html) { $('#modalBody').innerHTML = html; $('#modal').classList.remove('hidden'); }
 function closeModal() { $('#modal').classList.add('hidden'); }
 
@@ -68,9 +68,16 @@ function save() {
   try { localStorage.setItem(LS_KEY, JSON.stringify(S)); }
   catch (e) { toast('瀏覽器儲存空間已滿，請刪除部分照片或重置資料'); }
 }
+/** 舊版資料把 emoji 存在加購品與通知內文，改成 SVG 圖示名稱 */
+function migrateIcons() {
+  const EM = { '🏺': 'urn', '📦': 'box', '💎': 'gem', '🖼': 'photo', '🌸': 'flower', '🎞': 'movie', '🕯': 'candle', '💐': 'plant', '🏠': 'cottage', '🍖': 'cookie', '🎁': 'gift' };
+  S.addons.forEach(a => { if (!ICONS[a.icon]) a.icon = EM[a.icon] || 'gift'; });
+  const strip = t => typeof t === 'string' ? t.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]\u{FE0F}?\s?/gu, '') : t;
+  (S.staffMsgs || []).forEach(m => { m.title = strip(m.title); m.body = strip(m.body); });
+}
 function load() {
   const raw = localStorage.getItem(LS_KEY);
-  if (raw) { try { S = JSON.parse(raw); ensureNotifyState(); return; } catch (e) { /* 損毀則重建 */ } }
+  if (raw) { try { S = JSON.parse(raw); ensureNotifyState(); migrateIcons(); return; } catch (e) { /* 損毀則重建 */ } }
   S = seed(); ensureNotifyState(); seedStaffMsgs(); save();
 }
 
@@ -361,7 +368,9 @@ function placeholderPhoto(label, hue = 200) {
   const g = cv.getContext('2d'); const gr = g.createLinearGradient(0, 0, 320, 240);
   gr.addColorStop(0, `hsl(${hue},45%,84%)`); gr.addColorStop(1, `hsl(${hue + 40},40%,70%)`);
   g.fillStyle = gr; g.fillRect(0, 0, 320, 240);
-  g.font = '70px serif'; g.textAlign = 'center'; g.fillText('🐾', 160, 125);
+  g.save(); g.translate(124, 50); g.scale(3, 3); g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.6; g.lineCap = g.lineJoin = 'round';
+  ICONS.paw.match(/d="[^"]+"/g).forEach(m => g.stroke(new Path2D(m.slice(3, -1)))); g.restore();
+  g.textAlign = 'center';
   g.font = 'bold 20px "Microsoft JhengHei",sans-serif'; g.fillStyle = 'rgba(0,0,0,.55)'; g.fillText(label, 160, 190);
   return cv.toDataURL('image/jpeg', 0.75);
 }
@@ -406,16 +415,16 @@ function seed() {
       { id: 'p3', name: '尊榮追思', base: 22800, baseKg: 10, perKg: 300, desc: '含美容、90 分鐘告別式、追思投影片、精工實木骨灰盒' },
     ],
     addons: [
-      { id: 'a1', name: '陶瓷骨灰罐', cat: '骨灰罐', price: 1800, outsourced: false, shop: false, icon: '🏺' },
-      { id: 'a2', name: '實木骨灰盒', cat: '骨灰罐', price: 2600, outsourced: false, shop: false, icon: '📦' },
-      { id: 'a3', name: '毛髮水晶吊墜', cat: '紀念品', price: 2800, outsourced: true, vendor: '晶光工坊', shop: true, icon: '💎' },
-      { id: 'a4', name: '腳印紀念相框', cat: '紀念品', price: 1500, outsourced: true, vendor: '印記手作', shop: true, icon: '🖼' },
-      { id: 'a5', name: '骨灰舍利花', cat: '紀念品', price: 3600, outsourced: true, vendor: '晶光工坊', shop: false, icon: '🌸' },
-      { id: 'a6', name: '追思投影片製作', cat: '儀式', price: 800, outsourced: false, shop: false, icon: '🎞' },
-      { id: 'a7', name: '點燈祈福（7 日）', cat: '儀式', price: 600, outsourced: false, shop: true, icon: '🕯' },
-      { id: 'a8', name: '鮮花布置', cat: '儀式', price: 1500, outsourced: false, shop: true, icon: '💐' },
-      { id: 'a9', name: '紙紮豪宅', cat: '紙紮代燒', price: 1200, outsourced: true, vendor: '福田紙藝', shop: true, icon: '🏠' },
-      { id: 'a10', name: '紙紮罐罐零食組', cat: '紙紮代燒', price: 300, outsourced: true, vendor: '福田紙藝', shop: true, icon: '🍖' },
+      { id: 'a1', name: '陶瓷骨灰罐', cat: '骨灰罐', price: 1800, outsourced: false, shop: false, icon: 'urn' },
+      { id: 'a2', name: '實木骨灰盒', cat: '骨灰罐', price: 2600, outsourced: false, shop: false, icon: 'box' },
+      { id: 'a3', name: '毛髮水晶吊墜', cat: '紀念品', price: 2800, outsourced: true, vendor: '晶光工坊', shop: true, icon: 'gem' },
+      { id: 'a4', name: '腳印紀念相框', cat: '紀念品', price: 1500, outsourced: true, vendor: '印記手作', shop: true, icon: 'photo' },
+      { id: 'a5', name: '骨灰舍利花', cat: '紀念品', price: 3600, outsourced: true, vendor: '晶光工坊', shop: false, icon: 'flower' },
+      { id: 'a6', name: '追思投影片製作', cat: '儀式', price: 800, outsourced: false, shop: false, icon: 'movie' },
+      { id: 'a7', name: '點燈祈福（7 日）', cat: '儀式', price: 600, outsourced: false, shop: true, icon: 'candle' },
+      { id: 'a8', name: '鮮花布置', cat: '儀式', price: 1500, outsourced: false, shop: true, icon: 'plant' },
+      { id: 'a9', name: '紙紮豪宅', cat: '紙紮代燒', price: 1200, outsourced: true, vendor: '福田紙藝', shop: true, icon: 'cottage' },
+      { id: 'a10', name: '紙紮罐罐零食組', cat: '紙紮代燒', price: 300, outsourced: true, vendor: '福田紙藝', shop: true, icon: 'cookie' },
     ],
     cases: [],
   };

@@ -6,7 +6,8 @@
    ========================================================= */
 'use strict';
 
-const NOTIFY_KIND = { task: '📌 任務', remind: '⏰ 提醒', alert: '⚠️ 警示', digest: '🗓 明日行程', info: '💬 通知', escalate: '🚨 上報' };
+const NOTIFY_KIND = { task: '任務', remind: '提醒', alert: '警示', digest: '明日行程', info: '通知', escalate: '上報' };
+const NOTIFY_ICON = { task: 'pin', remind: 'alarm', alert: 'alert', digest: 'calday', info: 'chat', escalate: 'urgent' };
 // LINE 官方帳號台灣方案（2026-11-01 起，未稅）；推播按「收件人數」計則
 const OA_PLANS = [{ name: '輕用量', fee: 0, quota: 200 }, { name: '中用量', fee: 1000, quota: 3000 }, { name: '高用量', fee: 1400, quota: 6000 }];
 
@@ -29,7 +30,7 @@ function staffNotify(to, { kind = 'info', title, body = '', caseId = null, actio
   actions ??= [caseId ? 'open' : null, needAck ? 'ack' : null].filter(Boolean);
   const m = { id: uid(), to, at: nowDT(), kind, title, body, caseId, actions, needAck, readAt: null, ackAt: null, escalatedAt: null };
   S.staffMsgs.push(m);
-  if (to === S.actorId && document.body.dataset.mode === 'admin') { toast(`🔔 ${NOTIFY_KIND[kind]}：${title}`); setTimeout(updateBell); }
+  if (to === S.actorId && document.body.dataset.mode === 'admin') { toast(`${NOTIFY_KIND[kind]}：${title}`, NOTIFY_ICON[kind]); setTimeout(updateBell); }
   return m;
 }
 const notifyMany = (ids, opt) => [...new Set(ids.filter(Boolean))].forEach(id => staffNotify(id, { ...opt, key: opt.key ? opt.key + ':' + id : undefined }));
@@ -44,7 +45,7 @@ function onStageEnter(c) {
 function onOwnerChange(c, id) { staffNotify(id, { kind: 'task', title: `${c.pet.name} 改由你負責`, body: `階段：${stage(c.status).name}\n下一步：${nextTodo(c) || '—'}`, caseId: c.id }); }
 function routeText(c) {
   const stops = [c, ...routeMates(c)];
-  return stops.map((x, i) => `${i + 1}. ${x.pet.name}（${x.pet.species} ${x.pet.weight}kg）${x.pickup.address}${x.pickup.doneAt ? ' ✓' : ''}`).join('\n');
+  return stops.map((x, i) => `${i + 1}. ${x.pet.name}（${x.pet.species} ${x.pet.weight}kg）${x.pickup.address}${x.pickup.doneAt ? '（已接）' : ''}`).join('\n');
 }
 function onPickupDispatched(c) {
   const p = c.pickup; const n = routeMates(c).length + 1;
@@ -134,8 +135,8 @@ function autoScheduler() {
 
 /* ---------- 從 LINE 訊息上直接操作 ---------- */
 const QUICK = {
-  pickupDone: { label: '✓ 完成接體', ok: c => c.status === 's2' && c.pickup?.driverId && !c.pickup.doneAt, run: c => { c.pickup.doneAt = nowDT(); addLog(c, '完成接體（從 LINE 回報）'); } },
-  groomDone: { label: '✓ 美容完成', ok: c => c.groom && !c.groom.doneAt, run: c => { c.groom.doneAt = nowDT(); addLog(c, '美容淨身完成（從 LINE 回報）'); } },
+  pickupDone: { label: '完成接體', ok: c => c.status === 's2' && c.pickup?.driverId && !c.pickup.doneAt, run: c => { c.pickup.doneAt = nowDT(); addLog(c, '完成接體（從 LINE 回報）'); } },
+  groomDone: { label: '美容完成', ok: c => c.groom && !c.groom.doneAt, run: c => { c.groom.doneAt = nowDT(); addLog(c, '美容淨身完成（從 LINE 回報）'); } },
 };
 function staffUnread(id) { return S.staffMsgs.filter(m => m.to === id && !m.readAt).length; }
 
