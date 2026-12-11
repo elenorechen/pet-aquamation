@@ -74,14 +74,19 @@ function onScanMismatch(c, where, input) {
 }
 function onOwnerAction(c, text) { staffNotify(c.owners[c.status] || managers()[0]?.id, { kind: 'info', title: `飼主動作：${c.pet.name}`, body: text, caseId: c.id }); }
 // LINE 來的諮詢，客服已經在官方帳號管理 App 收到聊天通知（免費），不用再推一次
-function onNewLead(c) { notifyMany(staffByRole('客服').map(s => s.id), { urgent: c.source !== 'LINE', kind: 'task', title: `新的${c.source}諮詢：${c.pet.name}`, body: `${c.customer.name} ${c.customer.phone}\n${c.note || ''}`, caseId: c.id }); }
+function onNewLead(c) {
+  // 夜間（21:00–08:00）同時通知今晚的待命人員
+  const h = new Date().getHours();
+  if (h >= 21 || h < 8) { const d = h < 8 ? dayOffset(-1) : today(); (S.oncallRoles || []).forEach(role => { const id = oncallOf(d, role); if (id) staffNotify(id, { urgent: true, kind: 'task', title: `夜間諮詢：${c.pet.name}`, body: `你是今晚的待命${role}，可能需要出勤\n${c.customer.name} ${c.customer.phone}\n${c.customer.address || ''}`, caseId: c.id }); }); }
+  notifyMany(staffByRole('客服').map(s => s.id), { urgent: c.source !== 'LINE', kind: 'task', title: `新的${c.source}諮詢：${c.pet.name}`, body: `${c.customer.name} ${c.customer.phone}\n${c.note || ''}`, caseId: c.id }); }
 
 /* ---------- 排程觸發 ---------- */
 const evText = e => `${e.kind === 'pickup' ? PICKUP_SLOTS[e.c.pickup.slot].name : hm(e.start) + '–' + hm(e.end)} ${EV_LABEL[e.kind]}${e.res ? '・' + resource(e.res)?.name : ''}・${e.c.pet.name}`;
 
 function scheduleText(sid, date) {
   const mine = events().filter(e => e.start.startsWith(date) && e.staff.includes(sid)).sort((a, b) => a.start.localeCompare(b.start));
-  return mine.length ? mine.map(evText).join('\n') : '目前沒有排定的工作，有新派工會再通知你。';
+  const oc = isOncall(sid, date) ? `\n夜間待命 ${ONCALL_HOURS}（被叫出勤時請按「待命出勤」）` : '';
+  return (mine.length ? mine.map(evText).join('\n') : '目前沒有排定的工作，有新派工會再通知你。') + oc;
 }
 /** 每晚 20:00：明日行程放進系統收件匣（不推 LINE；想在 LINE 看就傳「明天」） */
 function jobDigest() {

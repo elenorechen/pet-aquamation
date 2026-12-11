@@ -299,3 +299,14 @@ tr.warnrow td{background:var(--red-soft)}
 .richmenu button .i{width:20px;height:20px;color:#06c755}
 .richmenu button:hover{background:#e3f8ea}
 .ph-input .where{margin-bottom:6px;gap:4px;color:var(--muted)}.ph-input .where select{font-size:12px;padding:2px 4px}
+
+/* 夜間待命 */
+.sh-oc{background:#2a2938;color:#ffd76a;display:inline-flex;align-items:center;justify-content:center}.sh-oc .i{width:12px;height:12px}
+table.roster td.rc.oc{position:relative}
+table.roster td.rc.oc::after{content:"";position:absolute;top:2px;right:2px;width:6px;height:6px;border-radius:50%;background:#2a2938}
+table.roster tr.ocrow td{font-size:11px}
+table.roster td.occ{height:24px;border-radius:5px;background:#2a2938;color:#ffd76a;font-weight:700;cursor:pointer}
+table.roster td.occ.short{background:var(--red-soft);color:var(--red)}
+table.roster tr.ocrow .nm .i{color:#2a2938}
+.richmenu.c4{grid-template-columns:repeat(4,1fr)}
+.richmenu button.oc .i{color:#c79a00}

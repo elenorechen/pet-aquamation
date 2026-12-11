@@ -552,7 +552,7 @@ function viewCalendar() {
   };
   const sel = UI.day; const sev = dayEv(sel);
   const rows = [...S.resources.map(r => ({ lab: ico(r.type === 'machine' ? 'drop' : 'candle') + ' ' + r.name, list: sev.filter(e => e.res === r.id), off: false })),
-    ...S.staff.filter(s => s.role !== '管理者' && s.role !== '客服').map(s => ({ lab: `${s.name} <span class="muted small">${s.role}</span>`, list: sev.filter(e => e.staff.includes(s.id)), off: !worksOn(s, sel), code: rosterCode(s, sel) }))];
+    ...S.staff.filter(s => s.role !== '管理者' && s.role !== '客服').map(s => ({ lab: `${s.name} <span class="muted small">${s.role}</span>`, list: sev.filter(e => e.staff.includes(s.id)), off: !worksOn(s, sel), code: rosterCode(s, sel), oc: isOncall(s.id, sel) }))];
   const pos = e => { const s = parseDT(e.start), en = parseDT(e.end); const m0 = 8 * 60, span = 13 * 60; const a = Math.max(0, s.getHours() * 60 + s.getMinutes() - m0), b = Math.min(span, en.getHours() * 60 + en.getMinutes() - m0 + (en.getDate() !== s.getDate() ? 24 * 60 : 0)); return `left:${a / span * 100}%;width:${Math.max(2, (b - a) / span * 100)}%`; };
   return adminShell('calendar', `
     <div class="page-head"><div><h1>行事曆與自動派工</h1><div class="muted">所有排程由案件推導；鎖定時段時會檢查場地、機台與人員班表，撞期即擋下</div></div><span class="sp"></span>
@@ -565,7 +565,7 @@ function viewCalendar() {
     <div class="card" style="margin-top:14px"><h3>${sel} ${dowLabel(sel)}・資源與人員時間軸</h3>
       <div class="tl"><div class="tl-grid">
         <div class="tl-hours"><div></div><div class="hs">${Array.from({ length: 13 }, (_, i) => `<div>${8 + i}:00</div>`).join('')}</div></div>
-        ${rows.map(r => `<div class="tl-row ${r.off ? 'off' : ''}"><div class="lab">${r.lab}${r.code ? ` <span class="sh sh-${r.code}" title="${shiftText(r.code)}">${r.code === '班' ? '固' : r.code}</span>` : ''}</div><div class="lane">${r.list.map(e => `<div class="bar ${e.kind}" style="${pos(e)}" title="${EV_LABEL[e.kind]}｜${esc(e.c.pet.name)}｜${hm(e.start)}–${hm(e.end)}" onclick="location.hash='#/case/${e.c.id}'">${EV_LABEL[e.kind]}・${esc(e.c.pet.name)}</div>`).join('')}</div></div>`).join('')}
+        ${rows.map(r => `<div class="tl-row ${r.off ? 'off' : ''}"><div class="lab">${r.lab}${r.code ? ` <span class="sh sh-${r.code}" title="${shiftText(r.code)}">${r.code === '班' ? '固' : r.code}</span>` : ''}${r.oc ? ` <span class="sh sh-oc" title="夜間待命 ${ONCALL_HOURS}">${ico('moon')}</span>` : ''}</div><div class="lane">${r.list.map(e => `<div class="bar ${e.kind}" style="${pos(e)}" title="${EV_LABEL[e.kind]}｜${esc(e.c.pet.name)}｜${hm(e.start)}–${hm(e.end)}" onclick="location.hash='#/case/${e.c.id}'">${EV_LABEL[e.kind]}・${esc(e.c.pet.name)}</div>`).join('')}</div></div>`).join('')}
       </div></div></div>`);
 }
 
@@ -680,6 +680,7 @@ A.addStaff = () => { const st = { id: 'u' + uid(), name: '新員工', role: '司
 function viewLine(sel) {
   sel = sel && staff(sel) ? sel : S.actorId;
   const st = staff(sel), tab = UI.lineTab || 'line';
+  const oncallNow = !!openCallout(sel) || isOncall(sel, today()) || (new Date().getHours() < 8 && isOncall(sel, dayOffset(-1)));
   const list = S.staff.map(s => ({ s, un: staffUnread(s.id), pend: S.staffMsgs.filter(m => m.to === s.id && m.needAck && !m.ackAt).length }));
   const shown = S.staffMsgs.filter(m => m.to === sel && (tab === 'line' ? m.via !== 'app' : inInbox(m))).sort((a, b) => a.at.localeCompare(b.at));
   let changed = false;
@@ -709,7 +710,7 @@ function viewLine(sel) {
       <div class="phone"><div class="ph-head"><div><b>${tab === 'line' ? OA_NAME.staff : '安息水化營運系統'}</b><div class="small">${tab === 'line' ? 'LINE 官方帳號（員工專用）' : '系統收件匣（手機網頁）'}・${esc(st.name)} 的手機</div></div></div>
         <div class="ph-tabs"><button class="${tab === 'line' ? 'on' : ''}" onclick="UI.lineTab='line';render()">LINE</button><button class="${tab === 'app' ? 'on' : ''}" onclick="UI.lineTab='app';render()">系統收件匣</button></div>
         <div class="ph-body" id="phBody">${shown.map(card).join('') || '<div class="empty small">還沒有訊息</div>'}</div>
-        ${tab === 'line' ? `<div class="ph-input"><div class="richmenu"><button onclick="A.linePunch('${sel}','in')">${ico('login')}<span>上班打卡</span></button><button onclick="A.linePunch('${sel}','out')">${ico('logout')}<span>下班打卡</span></button><button onclick="A.lineLeave('${sel}')">${ico('beach')}<span>劃休</span></button></div>
+        ${tab === 'line' ? `<div class="ph-input"><div class="richmenu ${oncallNow ? 'c4' : ''}"><button onclick="A.linePunch('${sel}','in')">${ico('login')}<span>上班打卡</span></button><button onclick="A.linePunch('${sel}','out')">${ico('logout')}<span>下班打卡</span></button><button onclick="A.lineLeave('${sel}')">${ico('beach')}<span>劃休</span></button>${oncallNow ? `<button class="oc" onclick="A.lineCallout('${sel}')">${ico('moon')}<span>${openCallout(sel) ? '待命結束' : '待命出勤'}</span></button>` : ''}</div>
           <div class="row small where">${ico('mappin')} 模擬位置 <select onchange="UI.where=this.value">${[['store', '在店裡'], ['away', '外出（距店 3.2 公里）']].map(([v, l]) => opt(v, l, UI.where || 'store')).join('')}</select></div><div class="chips">${QUERIES.map(q => `<button onclick="A.lineAsk('${sel}','${q}')">${q}</button>`).join('')}</div>
           <form onsubmit="A.lineAsk('${sel}',this.q.value);return false"><input name="q" placeholder="傳訊息給員工帳號…" autocomplete="off"><button class="btn sm">傳送</button></form></div>` : ''}</div>
       <div>
@@ -776,17 +777,17 @@ function viewRoster() {
     if (a.out) b.push(`<span class="badge green">已下班 ${(a.worked / 60).toFixed(1)}h</span>`);
     if (a.ot) b.push(`<span class="badge amber">加班 ${(a.ot / 60).toFixed(1)}h</span>`);
     a.flags.filter(f => f !== '未打卡').forEach(f => b.push(`<span class="badge amber">${f}</span>`));
-    if (sh.oncall && !a.in) b.push('<span class="badge">待命中</span>');
+    if (a.oncall) b.push(`<span class="badge">${ico('moon')} 今晚待命</span>`);
     return b.join(' ') || '<span class="muted small">尚未到上班時間</span>';
   };
   const report = S.staff.map(st => {
     const ds = dates.filter(d => d <= d0), att = ds.map(d => attendanceOf(st.id, d));
-    return { st, sched: ds.filter(d => isWork(rosterCode(st, d))).length, days: att.filter(a => a.in).length, lateN: att.filter(a => a.late).length, lateM: att.reduce((s, a) => s + a.late, 0), ot: att.reduce((s, a) => s + a.ot, 0), abn: att.reduce((s, a) => s + a.flags.filter(f => ['未打卡', '缺下班卡', '位置異常'].includes(f)).length, 0) };
+    return { st, sched: ds.filter(d => isWork(rosterCode(st, d))).length, days: att.filter(a => a.in).length, lateN: att.filter(a => a.late).length, lateM: att.reduce((s, a) => s + a.late, 0), ot: att.reduce((s, a) => s + a.ot, 0), oc: ds.filter(d => isOncall(st.id, d)).length, coN: att.reduce((s, a) => s + a.callouts.length, 0), coM: att.reduce((s, a) => s + a.calloutMins, 0), abn: att.reduce((s, a) => s + a.flags.filter(f => ['未打卡', '缺下班卡', '位置異常'].includes(f)).length, 0) };
   });
   return adminShell('roster', `
     <div class="page-head"><div><h1>排班與出勤</h1><div class="muted">月曆排班、每週輪休；員工用員工 LINE 帳號打卡與劃休。自動派工只會派給「該時段在班」的人</div></div>
       <div class="row"><button class="btn sec" onclick="UI.rosterMonth=monShift('${m}',-1);render()">${ico('left')} 上月</button><b style="min-width:84px;text-align:center">${m.replace('-', ' 年 ')} 月</b><button class="btn sec" onclick="UI.rosterMonth=monShift('${m}',1);render()">下月 ${ico('right')}</button></div></div>
-    ${isCur ? `<div class="card"><h3>${ico('usercheck')} 今日出勤 <span class="muted small">${d0.slice(5)} ${dowLabel(d0)}</span></h3>
+    ${isCur ? `<div class="card"><h3>${ico('usercheck')} 今日出勤 <span class="muted small">${d0.slice(5)} ${dowLabel(d0)}</span><span class="sp"></span><span class="small">${ico('moon')} 今晚待命：${S.oncallRoles.map(r => `${r} <b>${esc(staffName(oncallOf(d0, r)) || '未排')}</b>`).join('、') || '—'}</span></h3>
       <table><tr><th>員工</th><th>班別</th><th>上班</th><th>下班</th><th>狀態</th><th></th></tr>
       ${S.staff.map(st => { const a = attendanceOf(st.id, d0); return `<tr class="${a.flags.includes('未打卡') ? 'warnrow' : ''}"><td>${esc(st.name)} <span class="muted small">${st.role}</span></td><td>${sb(a.code)} <span class="small">${SHIFTS[a.code].start ? SHIFTS[a.code].start + '–' + SHIFTS[a.code].end : ''}</span></td><td>${a.in ? hm(a.in) : '—'}</td><td>${a.out ? hm(a.out) : '—'}</td><td>${attBadges(a)}</td>
         <td>${isWork(a.code) && !a.out ? `<button class="btn ghost sm" onclick="A.leaveToday('${st.id}')">請假並改派</button>` : ''}</td></tr>`; }).join('')}</table></div>` : ''}
@@ -799,20 +800,22 @@ function viewRoster() {
         <p class="small muted" style="margin-bottom:0">員工在員工 LINE 帳號按「劃休」送出申請；結果放在系統收件匣。</p></div>
       <div class="card"><h3>${ico('alert')} 規則檢查 ${iss.length ? `<span class="badge red">${iss.length}</span>` : '<span class="badge green">全部符合</span>'}</h3>
         ${iss.length ? `<ul class="issues">${iss.slice(0, 12).map(x => `<li class="t-${x.type}">${x.caseId ? `<a href="#/case/${x.caseId}">${esc(x.msg)}</a>` : esc(x.msg)}</li>`).join('')}</ul>${iss.length > 12 ? `<div class="small muted">還有 ${iss.length - 12} 項</div>` : ''}` : '<div class="muted small">一例一休、連續上班、最低人力、派工時段都沒有問題</div>'}
-        <div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="small">每天最低人力</span>${COVER_ROLES.map(r => `<label class="small">${r} <input type="number" min="0" max="5" value="${S.minCover[r] || 0}" style="width:48px" onchange="S.minCover['${r}']=+this.value;save();render()"></label>`).join('')}</div></div>
+        <div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="small">夜間待命職務</span>${ONCALL_ROLE_CHOICES.map(r => `<label class="small"><input type="checkbox" ${S.oncallRoles.includes(r) ? 'checked' : ''} onchange="A.oncallRole('${r}',this.checked,'${m}')"> ${r}</label>`).join('')}</div>
+        <div class="row" style="margin-top:6px;flex-wrap:wrap"><span class="small">每天最低人力</span>${COVER_ROLES.map(r => `<label class="small">${r} <input type="number" min="0" max="5" value="${S.minCover[r] || 0}" style="width:48px" onchange="S.minCover['${r}']=+this.value;save();render()"></label>`).join('')}</div></div>
     </div>
     <div class="card"><h3>${ico('roster')} ${m.slice(5)} 月班表 <span class="sp"></span><button class="btn sec sm" onclick="A.autoRoster('${m}')">自動排班（輪休）</button></h3>
       <div class="row brushes"><span class="small">點選班別，再點格子套用：</span>${BRUSH_CODES.map(c => `<button class="brush ${c === brush ? 'on' : ''}" onclick="UI.brush='${c}';render()">${sb(c)} ${shiftText(c)}</button>`).join('')}</div>
       <div class="roster-wrap"><table class="roster"><tr><th class="nm">員工</th>${dates.map(d => `<th class="${d === d0 ? 'today' : ''} ${dowMon(d) > 4 ? 'we' : ''}">${+d.slice(8)}<br><span>${WD[parseDate(d).getDay()]}</span></th>`).join('')}<th class="sum">上班</th><th class="sum">休</th></tr>
-        ${S.staff.map(st => `<tr><td class="nm">${esc(st.name)}<span class="muted small"> ${st.role}</span></td>${dates.map(d => { const c = rosterCode(st, d); return `<td class="rc sh-${c} ${d === d0 ? 'today' : ''} ${cellBad.has(st.id + '|' + d) ? 'bad' : ''}" onclick="A.paint('${st.id}','${d}')" title="${esc(st.name)} ${d} ${shiftText(c)}">${c === '班' ? '固' : c}</td>`; }).join('')}
+        ${S.staff.map(st => `<tr><td class="nm">${esc(st.name)}<span class="muted small"> ${st.role}</span></td>${dates.map(d => { const c = rosterCode(st, d); return `<td class="rc sh-${c} ${d === d0 ? 'today' : ''} ${cellBad.has(st.id + '|' + d) ? 'bad' : ''} ${isOncall(st.id, d) ? 'oc' : ''}" onclick="A.paint('${st.id}','${d}')" title="${esc(st.name)} ${d} ${shiftText(c)}${isOncall(st.id, d) ? '＋夜間待命' : ''}">${c === '班' ? '固' : c}</td>`; }).join('')}
           <td class="sum">${dates.filter(d => isWork(rosterCode(st, d))).length}</td><td class="sum">${dates.filter(d => !isWork(rosterCode(st, d))).length}</td></tr>`).join('')}
+        ${S.oncallRoles.map(role => `<tr class="ocrow"><td class="nm small">${ico('moon')} 夜間待命・${role}</td>${dates.map(d => { const id = oncallOf(d, role); return `<td class="occ ${id ? '' : 'short'}" onclick="A.cycleOncall('${d}','${role}')" title="${d} 夜間待命：${id ? esc(staffName(id)) : '未排'}（點一下換人）">${id ? esc(staffName(id).slice(0, 1)) : '—'}</td>`; }).join('')}<td class="sum">${S.staff.filter(s => s.role === role).map(s => `${esc(s.name.slice(0, 1))}${dates.filter(d => oncallOf(d, role) === s.id).length}`).join(' ')}</td><td></td></tr>`).join('')}
         ${COVER_ROLES.map(role => `<tr class="cover"><td class="nm small">${role}在班</td>${dates.map(d => { const n = S.staff.filter(s => s.role === role && ['早', '晚', '班'].includes(rosterCode(s, d))).length; return `<td class="${n < (S.minCover[role] || 0) ? 'short' : ''}">${n}</td>`; }).join('')}<td></td><td></td></tr>`).join('')}
       </table></div>
-      <p class="small muted" style="margin-bottom:0">自動排班：每人每週休 2 天（1 例假＋1 休息日），休假日每週往後輪一天；已有派工的日子不排休，已核准的劃休優先。夜間待命請手動排。把有派工的日子改成休假時，會自動改派給其他在班的人。</p></div>
+      <p class="small muted" style="margin-bottom:0">自動排班：每人每週休 2 天（1 例假＋1 休息日），休假日每週往後輪一天；已有派工的日子不排休，已核准的劃休優先。夜間待命也會自動排：只排當天有上白天班的人（例假、休假不排），大家輪流、盡量不連兩晚，月底次數平均；點「夜間待命」那一列可以換人。把有派工的日子改成休假時，會自動改派給其他在班的人。</p></div>
     <div class="card"><h3>${ico('punch')} ${m.slice(5)} 月出勤統計 <span class="sp"></span><button class="btn sec sm" onclick="A.exportPunch('${m}')">${ico('export')} 匯出出勤紀錄 CSV</button></h3>
-      <table><tr><th>員工</th><th class="num">排班天數</th><th class="num">出勤天數</th><th class="num">遲到</th><th class="num">加班</th><th class="num">異常</th></tr>
-      ${report.map(r => `<tr><td>${esc(r.st.name)} <span class="muted small">${r.st.role}</span></td><td class="num">${r.sched}</td><td class="num">${r.days}</td><td class="num">${r.lateN ? `${r.lateN} 次／${r.lateM} 分` : '—'}</td><td class="num">${r.ot ? (r.ot / 60).toFixed(1) + ' h' : '—'}</td><td class="num">${r.abn ? `<span class="badge amber">${r.abn}</span>` : '—'}</td></tr>`).join('')}</table>
-      <p class="small muted" style="margin-bottom:0">統計到今天為止。勞基法第 30 條要求出勤紀錄記到分鐘並保存 5 年；匯出的 CSV 可交給會計算薪。加班以班內 9 小時（含 1 小時休息）之後起算；夜間待命與休假日出勤全部算加班。</p></div>`);
+      <table><tr><th>員工</th><th class="num">排班天數</th><th class="num">出勤天數</th><th class="num">遲到</th><th class="num">加班</th><th class="num">夜間待命</th><th class="num">異常</th></tr>
+      ${report.map(r => `<tr><td>${esc(r.st.name)} <span class="muted small">${r.st.role}</span></td><td class="num">${r.sched}</td><td class="num">${r.days}</td><td class="num">${r.lateN ? `${r.lateN} 次／${r.lateM} 分` : '—'}</td><td class="num">${r.ot ? (r.ot / 60).toFixed(1) + ' h' : '—'}</td><td class="num">${r.oc ? `${r.oc} 晚${r.coN ? `<div class="small muted">出勤 ${r.coN} 次／${(r.coM / 60).toFixed(1)} h</div>` : ''}` : '—'}</td><td class="num">${r.abn ? `<span class="badge amber">${r.abn}</span>` : '—'}</td></tr>`).join('')}</table>
+      <p class="small muted" style="margin-bottom:0">統計到今天為止。勞基法第 30 條要求出勤紀錄記到分鐘並保存 5 年；匯出的 CSV 可交給會計算薪。加班以班內 9 小時（含 1 小時休息）之後起算；夜間待命被叫出勤與休假日出勤全部算加班（已含在加班欄）。待命津貼依公司規定另計。</p></div>`);
 }
 A.paint = (sid, d) => {
   const code = UI.brush || '休', st = staff(sid);
@@ -852,3 +855,17 @@ A.lineLeave = sid => openModal(`<h2>${ico('beach')} 劃休申請</h2><p class="m
   <label class="fld">原因（選填）<input id="lvNote" placeholder="例如：家裡有事"></label>
   <div class="row end" style="margin-top:10px"><button class="btn" onclick="A.lineLeaveSubmit('${sid}')">送出申請</button></div>`);
 A.lineLeaveSubmit = sid => { const d = $('#lvDate').value; if (!d) return; requestLeave(sid, d, $('#lvType').value, $('#lvNote').value.trim()); closeModal(); save(); render(); };
+A.cycleOncall = (d, role) => {
+  const elig = S.staff.filter(st => st.role === role && DAY_CODES.includes(rosterCode(st, d))).map(st => st.id);
+  const cur = oncallOf(d, role), order = [...elig, null];
+  const next = order[(order.indexOf(cur) + 1) % order.length];
+  if (next) (S.oncall[d] ??= {})[role] = next; else if (S.oncall[d]) delete S.oncall[d][role];
+  if (next && d >= today()) staffNotify(next, { urgent: d === today(), kind: 'task', title: `排夜間待命：${d.slice(5)} ${dowLabel(d)}`, body: `${role}待命（${ONCALL_HOURS}）`, needAck: true });
+  save(); render();
+  if (!elig.length) toast(`${d.slice(5)} 沒有上白天班的${role}可以排待命`, 'alert');
+};
+A.oncallRole = (r, on, m) => {
+  S.oncallRoles = on ? [...new Set([...S.oncallRoles, r])] : S.oncallRoles.filter(x => x !== r);
+  assignOncall(m); save(); render(); toast(`已重新排 ${m.slice(5)} 月夜間待命`, 'check');
+};
+A.lineCallout = sid => { staffCallout(sid); save(); render(); };
