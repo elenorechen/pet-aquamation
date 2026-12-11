@@ -148,12 +148,13 @@ const JOBS = {
   remind: { name: '開工前 1 小時提醒（系統內）', when: '每 10 分鐘', fn: jobReminders },
   overdue: { name: '逾期與異常（LINE 每日彙整）', when: '每小時', fn: jobOverdue },
   escalate: { name: '未確認任務：催促與上報', when: '每 10 分鐘', fn: jobEscalate },
+  attendance: { name: '上班未打卡提醒', when: '每 10 分鐘', fn: () => jobAttendance() },
 };
 function runJob(k) { const n = JOBS[k].fn(); S.jobs[k] = { at: nowDT(), n }; return n; }
 /** 模擬後端排程：開頁面時與每分鐘跑一次；明日行程只在 20:00 後自動發 */
 function autoScheduler() {
   const before = S.staffMsgs.length;
-  runJob('remind'); runJob('overdue'); runJob('escalate');
+  runJob('remind'); runJob('overdue'); runJob('escalate'); runJob('attendance');
   if (new Date().getHours() >= 20) runJob('digest');
   if (S.staffMsgs.length !== before) { save(); if (typeof render === 'function' && !$('#modal:not(.hidden)') && !document.activeElement?.matches('input,textarea,select')) render(); }
 }
@@ -173,8 +174,8 @@ function staffQuery(sid, text) {
   const at = nowDT();
   S.staffMsgs.push({ id: uid(), to: sid, at, kind: 'me', title: q, body: '', actions: [], via: 'in', readAt: at });
   let title, body;
-  if (q.includes('明')) { const d = dayOffset(1); title = `明日行程 ${d.slice(5)} ${dowLabel(d)}`; body = (worksOn(staff(sid), d) ? '' : '（明天你沒有排班）\n') + scheduleText(sid, d); }
-  else if (q.includes('今')) { const d = today(); title = `今日行程 ${d.slice(5)} ${dowLabel(d)}`; body = scheduleText(sid, d); }
+  if (q.includes('明')) { const d = dayOffset(1); title = `明日行程 ${d.slice(5)} ${dowLabel(d)}`; body = `班別：${shiftText(rosterCode(staff(sid), d))}\n` + (worksOn(staff(sid), d) ? scheduleText(sid, d) : '明天休假，好好休息'); }
+  else if (q.includes('今')) { const d = today(); title = `今日行程 ${d.slice(5)} ${dowLabel(d)}`; body = `班別：${shiftText(rosterCode(staff(sid), d))}\n` + scheduleText(sid, d); }
   else if (q.includes('待辦') || q.includes('任務')) {
     const pend = S.staffMsgs.filter(m => m.to === sid && m.needAck && !m.ackAt);
     const mine = S.cases.filter(c => c.status !== 'closed' && c.owners[c.status] === sid).map(c => `・${c.pet.name}（${stage(c.status).name}）下一步：${nextTodo(c) || '—'}`);

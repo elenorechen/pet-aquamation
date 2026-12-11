@@ -151,7 +151,7 @@ function render() {
   document.body.dataset.mode = portal ? 'portal' : 'admin';
   let html;
   if (portal) html = ({ home: pHome, consult: pConsult, track: pTrack, case: () => pCase(cc), memorial: () => pMemorial(cc) }[b] || pHome)();
-  else html = ({ dash: viewDash, board: viewBoard, new: viewNew, case: () => viewCase(b), calendar: viewCalendar, customers: viewCustomers, catalog: viewCatalog, reports: viewReports, settings: viewSettings, line: () => viewLine(b) }[a] || viewDash)();
+  else html = ({ dash: viewDash, board: viewBoard, new: viewNew, case: () => viewCase(b), calendar: viewCalendar, customers: viewCustomers, catalog: viewCatalog, reports: viewReports, settings: viewSettings, line: () => viewLine(b), roster: viewRoster }[a] || viewDash)();
   $('#app').innerHTML = html;
   $('#actor').innerHTML = S.staff.map(s => opt(s.id, `${s.name}（${s.role}）`, S.actorId)).join('');
   updateBell();

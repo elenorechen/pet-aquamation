@@ -77,8 +77,8 @@ function migrateIcons() {
 }
 function load() {
   const raw = localStorage.getItem(LS_KEY);
-  if (raw) { try { S = JSON.parse(raw); ensureNotifyState(); migrateIcons(); return; } catch (e) { /* 損毀則重建 */ } }
-  S = seed(); ensureNotifyState(); seedStaffMsgs(); save();
+  if (raw) { try { S = JSON.parse(raw); ensureNotifyState(); migrateIcons(); ensureRosterState(); return; } catch (e) { /* 損毀則重建 */ } }
+  S = seed(); ensureNotifyState(); ensureRosterState(); seedStaffMsgs(); save();
 }
 
 const getCase = id => S.cases.find(c => c.id === id);
@@ -89,7 +89,8 @@ const addon = id => S.addons.find(a => a.id === id);
 const hospital = id => S.hospitals.find(h => h.id === id);
 const resource = id => S.resources.find(r => r.id === id);
 const actor = () => staff(S.actorId) || S.staff[0];
-const worksOn = (st, dateStr) => st.days.includes(parseDate(dateStr).getDay());
+/** 當天（傳日期）或該時刻（傳日期時間）是否在班；班表在 roster.js */
+const worksOn = (st, x) => x.length > 10 ? worksAt(st, x, x) : isWork(rosterCode(st, x));
 
 function addLog(c, text, by) { c.log.unshift({ at: nowDT(), by: by ?? actor().name, text }); }
 function notify(c, msg) {
@@ -207,11 +208,11 @@ function staffConflicts(staffId, start, end, caseId, kind, ignorePickups) {
   const s = parseDT(start), e = parseDT(end);
   return events().filter(ev => ev.staff.includes(staffId) && !(ev.c.id === caseId && ev.kind === kind) && !(ignorePickups && ev.kind === 'pickup') && overlap(s, e, parseDT(ev.start), parseDT(ev.end)));
 }
-/** 依班表自動派工：該職務、當天有排班、時段不衝突，取當日工作量最少者 */
+/** 依班表自動派工：該職務、該時段在班、時段不衝突，取當日工作量最少者 */
 function autoStaff(role, start, end, caseId, kind) {
   const date = start.slice(0, 10);
   const load = id => events().filter(ev => ev.staff.includes(id) && ev.start.startsWith(date)).length;
-  const cands = S.staff.filter(s => s.role === role && worksOn(s, date) && !staffConflicts(s.id, start, end, caseId, kind).length);
+  const cands = S.staff.filter(s => s.role === role && worksAt(s, start, end) && !staffConflicts(s.id, start, end, caseId, kind).length);
   cands.sort((a, b) => load(a.id) - load(b.id));
   return cands[0] || null;
 }
@@ -219,7 +220,7 @@ function autoStaff(role, start, end, caseId, kind) {
 function dispatchPickup(c, date, slot) {
   const sl = PICKUP_SLOTS[slot];
   const route = id => S.cases.filter(x => x.id !== c.id && x.pickup?.date === date && x.pickup.slot === slot && x.pickup.driverId === id);
-  const cands = S.staff.filter(s => s.role === '司機' && worksOn(s, date) && route(s.id).length < ROUTE_CAP
+  const cands = S.staff.filter(s => s.role === '司機' && worksAt(s, date + 'T' + sl.start, date + 'T' + sl.end) && route(s.id).length < ROUTE_CAP
     && !staffConflicts(s.id, date + 'T' + sl.start, date + 'T' + sl.end, c.id, 'pickup', true).length);
   cands.sort((a, b) => route(b.id).length - route(a.id).length);
   return cands[0] || null;

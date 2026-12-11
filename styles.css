@@ -268,3 +268,34 @@ body[data-mode=portal]{background:#faf7f2}
 .via{font-size:10px;padding:1px 6px;border-radius:99px;background:#eceaf3;color:var(--muted);white-space:nowrap}
 .via.v-line{background:#e3f8ea;color:#0a8a3e}
 tr.cur td{background:var(--primary-soft)}
+
+/* 排班與出勤 */
+.sh{display:inline-block;min-width:20px;text-align:center;border-radius:5px;padding:0 4px;font-size:12px;font-weight:600;line-height:20px}
+.sh-早{background:#e8f0fd;color:#2f6fd0}.sh-晚{background:#f1e8fb;color:#7b4bb7}.sh-夜{background:#2a2938;color:#fff}
+.sh-例{background:#fdecec;color:#d64545}.sh-休{background:#eceaf3;color:#77768a}.sh-特{background:#e6f5ec;color:#2f8f57}.sh-假{background:#fdf3e1;color:#b7791f}.sh-班{background:#f4f4f7;color:#999}
+.roster-wrap{overflow-x:auto;margin:8px 0}
+table.roster{border-collapse:separate;border-spacing:2px;width:auto}
+table.roster th,table.roster td{padding:0;text-align:center;font-size:12px;border:0}
+table.roster th{font-weight:600;color:var(--muted);min-width:26px;line-height:1.2;padding-bottom:4px}
+table.roster th span{font-weight:400;font-size:10px}
+table.roster th.we{color:var(--red)}
+table.roster th.today{color:var(--primary)}
+table.roster .nm{text-align:left;white-space:nowrap;padding-right:8px;position:sticky;left:0;background:var(--surface);z-index:1}
+table.roster td.rc{height:26px;border-radius:5px;cursor:pointer;font-weight:600}
+table.roster td.rc:hover{outline:2px solid var(--primary)}
+table.roster td.today{box-shadow:inset 0 0 0 2px var(--primary)}
+table.roster td.bad{box-shadow:inset 0 0 0 2px var(--red)}
+table.roster .sum{padding:0 6px;color:var(--muted)}
+table.roster tr.cover td{color:var(--muted);font-size:11px}
+table.roster tr.cover td.short{background:var(--red-soft);color:var(--red);font-weight:700;border-radius:5px}
+.brushes{flex-wrap:wrap;gap:6px}
+.brush{border:1px solid var(--line);background:#fff;border-radius:8px;padding:3px 8px 3px 4px;font:inherit;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.brush.on{border-color:var(--primary);box-shadow:0 0 0 2px var(--primary-soft)}
+ul.issues{margin:0;padding-left:18px;font-size:13px;line-height:1.7}
+ul.issues li.t-law{color:var(--red)} ul.issues li.t-cover{color:var(--amber)}
+tr.warnrow td{background:var(--red-soft)}
+.richmenu{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:6px}
+.richmenu button{border:0;border-radius:8px;background:#f2f2f5;padding:7px 4px;font:inherit;font-size:12px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--ink)}
+.richmenu button .i{width:20px;height:20px;color:#06c755}
+.richmenu button:hover{background:#e3f8ea}
+.ph-input .where{margin-bottom:6px;gap:4px;color:var(--muted)}.ph-input .where select{font-size:12px;padding:2px 4px}
