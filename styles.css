@@ -253,3 +253,18 @@ body[data-mode=portal]{background:#faf7f2}
   body *{visibility:hidden} .modal,.modal *{visibility:visible} .modal{position:absolute;background:none;padding:0} .modal .x,.noprint{display:none}
 }
 .portal .i{color:#a07c58}.portal .btn .i{color:inherit}
+
+/* 員工 LINE：分頁、查詢、標示計費 */
+.ph-tabs{display:flex;background:#2a2938;padding:0 10px 8px;gap:6px}
+.ph-tabs button{flex:1;border:0;border-radius:8px;padding:6px;font:inherit;font-size:13px;background:#ffffff1a;color:#ccc;cursor:pointer}
+.ph-tabs button.on{background:#fff;color:var(--ink);font-weight:600}
+.ph-body{height:520px}
+.ph-input{background:#fff;padding:8px 10px;border-top:1px solid #dcdce4}
+.ph-input .chips{display:flex;gap:6px;margin-bottom:6px}
+.ph-input .chips button{border:1px solid #06c755;color:#06c755;background:#fff;border-radius:99px;padding:3px 12px;font:inherit;font-size:12px;cursor:pointer}
+.ph-input form{display:flex;gap:6px}.ph-input input{flex:1;min-width:0}
+.lmsg.me{align-self:flex-end;background:#a8e57f;border-top:0;max-width:70%}
+.lt{display:flex;align-items:center;gap:4px}
+.via{font-size:10px;padding:1px 6px;border-radius:99px;background:#eceaf3;color:var(--muted);white-space:nowrap}
+.via.v-line{background:#e3f8ea;color:#0a8a3e}
+tr.cur td{background:var(--primary-soft)}

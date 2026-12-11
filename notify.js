@@ -1,14 +1,21 @@
 /* =========================================================
-   員工通知（模擬 LINE 官方帳號／LINE WORKS Bot 推播）
-   - 事件觸發：階段交接、派工、飼主線上動作、掃碼異常
-   - 排程觸發：明日行程（每晚 20:00）、開工前 1 小時、逾期檢查、未回應上報
-   正式版：由後端排程（cron）執行同樣的規則，經 Messaging API / Bot API 推播
+   員工通知：兩個 LINE 官方帳號
+   - 飼主帳號（對外、需認證）：通知飼主，c.notices
+   - 員工帳號（內部、不需認證）：只推「緊急」，其餘只進系統收件匣（免費）
+     · 推 LINE：警示、上報、當天接體、12 小時內開始的派工、非 LINE 來源的新諮詢、
+       未確認任務的催促（同一人合併成一則）、每日異常彙整（每人每天一則）
+     · 只進系統：一般派工、轉階段、開工前提醒（手機行事曆也會提醒）、明日行程
+     · 員工在 LINE 傳「明天／今天／待辦」，系統用回覆訊息回答，不計推播額度
+   兩個帳號要建在同一個 Provider 底下，員工的 LINE userId 才會一致
+   正式版：由後端排程（cron）執行同樣的規則，經 Messaging API 推播／回覆
    ========================================================= */
 'use strict';
 
-const NOTIFY_KIND = { task: '任務', remind: '提醒', alert: '警示', digest: '明日行程', info: '通知', escalate: '上報' };
-const NOTIFY_ICON = { task: 'pin', remind: 'alarm', alert: 'alert', digest: 'calday', info: 'chat', escalate: 'urgent' };
+const NOTIFY_KIND = { task: '任務', remind: '提醒', alert: '警示', digest: '明日行程', info: '通知', escalate: '上報', reply: '回覆' };
+const NOTIFY_ICON = { task: 'pin', remind: 'alarm', alert: 'alert', digest: 'calday', info: 'chat', escalate: 'urgent', reply: 'chat' };
 // LINE 官方帳號台灣方案（2026-11-01 起，未稅）；推播按「收件人數」計則
+const OA_NAME = { staff: '安息水化・員工專用', owner: '安息水化' };
+const VIA_LABEL = { line: 'LINE 推播・計費', reply: 'LINE 回覆・免費', app: '僅系統收件匣・免費' };
 const OA_PLANS = [{ name: '輕用量', fee: 0, quota: 200 }, { name: '中用量', fee: 1000, quota: 3000 }, { name: '高用量', fee: 1400, quota: 6000 }];
 
 function ensureNotifyState() {
@@ -16,21 +23,25 @@ function ensureNotifyState() {
   S.sent ??= {};          // 排程去重：同一件事只推一次
   S.jobs ??= {};          // 各排程最後執行時間
   S.escalateMin ??= 30;   // 任務多久沒按「收到」就上報店長
-  S.channel ??= 'LINE 官方帳號';
+  S.staffMsgs.forEach(m => { m.via ??= 'line'; });   // 舊資料：當時都是推播
 }
+/** 12 小時內（或已過）要開始 */
+const isSoon = (dt, h = 12) => dt && parseDT(dt) - new Date() < h * 36e5;
 
 const staffByRole = role => { const on = S.staff.filter(s => s.role === role && worksOn(s, today())); return on.length ? on : S.staff.filter(s => s.role === role); };
 const managers = () => S.staff.filter(s => s.role === '管理者');
 
-/** 推播給一位員工。actions：open | ack | pickupDone | groomDone | aquaDone */
-function staffNotify(to, { kind = 'info', title, body = '', caseId = null, actions, needAck, key }) {
+/** 通知一位員工。一律進系統收件匣；via='line' 才同時推到員工 LINE 帳號（計費）。
+ *  actions：open | ack | inbox | pickupDone | groomDone */
+function staffNotify(to, { kind = 'info', title, body = '', caseId = null, actions, needAck, key, urgent = false, via }) {
   if (!to) return null;
   if (key) { if (S.sent[key]) return null; S.sent[key] = nowDT(); }
   needAck ??= kind === 'task' || kind === 'escalate';
   actions ??= [caseId ? 'open' : null, needAck ? 'ack' : null].filter(Boolean);
-  const m = { id: uid(), to, at: nowDT(), kind, title, body, caseId, actions, needAck, readAt: null, ackAt: null, escalatedAt: null };
+  via ??= urgent || kind === 'alert' || kind === 'escalate' ? 'line' : 'app';
+  const m = { id: uid(), to, at: nowDT(), kind, title, body, caseId, actions, needAck, via, readAt: null, ackAt: null, nudgedAt: null, escalatedAt: null };
   S.staffMsgs.push(m);
-  if (to === S.actorId && document.body.dataset.mode === 'admin') { toast(`${NOTIFY_KIND[kind]}：${title}`, NOTIFY_ICON[kind]); setTimeout(updateBell); }
+  if (to === S.actorId && document.body.dataset.mode === 'admin') { toast(`${via === 'line' ? 'LINE' : '系統'}｜${NOTIFY_KIND[kind]}：${title}`, NOTIFY_ICON[kind]); setTimeout(updateBell); }
   return m;
 }
 const notifyMany = (ids, opt) => [...new Set(ids.filter(Boolean))].forEach(id => staffNotify(id, { ...opt, key: opt.key ? opt.key + ':' + id : undefined }));
@@ -49,32 +60,34 @@ function routeText(c) {
 }
 function onPickupDispatched(c) {
   const p = c.pickup; const n = routeMates(c).length + 1;
-  staffNotify(p.driverId, { kind: 'task', title: `接體派單：${p.date} ${PICKUP_SLOTS[p.slot].name}${n > 1 ? `（併車 ${n} 點）` : ''}`, body: routeText(c) + `\n\n地圖：https://maps.google.com/?q=${encodeURIComponent(p.address)}`, caseId: c.id, actions: ['open', 'pickupDone', 'ack'] });
+  staffNotify(p.driverId, { urgent: p.date <= today(), kind: 'task', title: `接體派單：${p.date} ${PICKUP_SLOTS[p.slot].name}${n > 1 ? `（併車 ${n} 點）` : ''}`, body: routeText(c) + `\n\n地圖：https://maps.google.com/?q=${encodeURIComponent(p.address)}`, caseId: c.id, actions: ['open', 'pickupDone', 'ack'] });
 }
 function onCeremonyLocked(c) {
   const cer = c.ceremony;
-  notifyMany(cer.staffIds, { kind: 'task', title: `告別式派工：${nice(cer.start)}`, body: `${c.pet.name}・${resource(cer.hallId)?.name}\n備品：${Object.values(CHECK_ITEMS).join('、')}\n飼主 ${c.customer.name} ${c.customer.phone}`, caseId: c.id });
-  if (c.groom && !c.groom.doneAt) staffNotify(c.groom.groomerId, { kind: 'task', title: `美容派工：${nice(c.groom.start)}`, body: `${c.pet.name}（${c.pet.species} ${c.pet.weight}kg）\n告別式在 ${nice(cer.start)}`, caseId: c.id, actions: ['open', 'groomDone', 'ack'] });
+  notifyMany(cer.staffIds, { urgent: isSoon(cer.start), kind: 'task', title: `告別式派工：${nice(cer.start)}`, body: `${c.pet.name}・${resource(cer.hallId)?.name}\n備品：${Object.values(CHECK_ITEMS).join('、')}\n飼主 ${c.customer.name} ${c.customer.phone}`, caseId: c.id });
+  if (c.groom && !c.groom.doneAt) staffNotify(c.groom.groomerId, { urgent: isSoon(c.groom.start), kind: 'task', title: `美容派工：${nice(c.groom.start)}`, body: `${c.pet.name}（${c.pet.species} ${c.pet.weight}kg）\n告別式在 ${nice(cer.start)}`, caseId: c.id, actions: ['open', 'groomDone', 'ack'] });
 }
-function onAquaLocked(c) { staffNotify(c.aqua.techId, { kind: 'task', title: `水化派工：${nice(c.aqua.start)}`, body: `${c.pet.name}・${resource(c.aqua.machineId)?.name}\n開始前須在現場掃碼核對（LINE 上不能代按開始）`, caseId: c.id }); }
-function onReturnDispatched(c) { staffNotify(c.ret.driverId, { kind: 'task', title: `返家派車：${nice(c.ret.start)}`, body: `送 ${c.pet.name} 回家\n${c.customer.address}\n飼主 ${c.customer.name} ${c.customer.phone}`, caseId: c.id }); }
+function onAquaLocked(c) { staffNotify(c.aqua.techId, { urgent: isSoon(c.aqua.start), kind: 'task', title: `水化派工：${nice(c.aqua.start)}`, body: `${c.pet.name}・${resource(c.aqua.machineId)?.name}\n開始前須在現場掃碼核對（LINE 上不能代按開始）`, caseId: c.id }); }
+function onReturnDispatched(c) { staffNotify(c.ret.driverId, { urgent: isSoon(c.ret.start), kind: 'task', title: `返家派車：${nice(c.ret.start)}`, body: `送 ${c.pet.name} 回家\n${c.customer.address}\n飼主 ${c.customer.name} ${c.customer.phone}`, caseId: c.id }); }
 function onScanMismatch(c, where, input) {
   notifyMany(managers().map(m => m.id), { kind: 'alert', title: `掃碼不符：${c.pet.name}（${where}）`, body: `操作者 ${actor().name} 輸入「${input || '空白'}」，系統已擋下作業。請確認是否拿錯遺體袋。`, caseId: c.id, needAck: true });
 }
 function onOwnerAction(c, text) { staffNotify(c.owners[c.status] || managers()[0]?.id, { kind: 'info', title: `飼主動作：${c.pet.name}`, body: text, caseId: c.id }); }
-function onNewLead(c) { notifyMany(staffByRole('客服').map(s => s.id), { kind: 'task', title: `新的${c.source}諮詢：${c.pet.name}`, body: `${c.customer.name} ${c.customer.phone}\n${c.note || ''}`, caseId: c.id }); }
+// LINE 來的諮詢，客服已經在官方帳號管理 App 收到聊天通知（免費），不用再推一次
+function onNewLead(c) { notifyMany(staffByRole('客服').map(s => s.id), { urgent: c.source !== 'LINE', kind: 'task', title: `新的${c.source}諮詢：${c.pet.name}`, body: `${c.customer.name} ${c.customer.phone}\n${c.note || ''}`, caseId: c.id }); }
 
 /* ---------- 排程觸發 ---------- */
 const evText = e => `${e.kind === 'pickup' ? PICKUP_SLOTS[e.c.pickup.slot].name : hm(e.start) + '–' + hm(e.end)} ${EV_LABEL[e.kind]}${e.res ? '・' + resource(e.res)?.name : ''}・${e.c.pet.name}`;
 
-/** 每晚 20:00：發給明天有班的每位員工 */
+function scheduleText(sid, date) {
+  const mine = events().filter(e => e.start.startsWith(date) && e.staff.includes(sid)).sort((a, b) => a.start.localeCompare(b.start));
+  return mine.length ? mine.map(evText).join('\n') : '目前沒有排定的工作，有新派工會再通知你。';
+}
+/** 每晚 20:00：明日行程放進系統收件匣（不推 LINE；想在 LINE 看就傳「明天」） */
 function jobDigest() {
   const tmr = dayOffset(1); let n = 0;
-  const ev = events().filter(e => e.start.startsWith(tmr)).sort((a, b) => a.start.localeCompare(b.start));
   S.staff.filter(s => worksOn(s, tmr)).forEach(s => {
-    const mine = ev.filter(e => e.staff.includes(s.id));
-    const m = staffNotify(s.id, { kind: 'digest', title: `明日行程 ${tmr.slice(5)} ${dowLabel(tmr)}`, body: mine.length ? mine.map(evText).join('\n') : '明天目前沒有排定的工作，有新派工會再通知你。', key: `dig:${tmr}:${s.id}`, actions: ['ack'], needAck: false });
-    if (m) n++;
+    if (staffNotify(s.id, { kind: 'digest', title: `明日行程 ${tmr.slice(5)} ${dowLabel(tmr)}`, body: scheduleText(s.id, tmr), key: `dig:${tmr}:${s.id}`, actions: [], needAck: false, via: 'app' })) n++;
   });
   return n;
 }
@@ -85,13 +98,14 @@ function jobReminders() {
     const st = parseDT(e.start); if (!(st > now && st <= soon)) return;
     if ((e.kind === 'pickup' && e.c.pickup.doneAt) || (e.kind === 'groom' && e.c.groom.doneAt) || (e.kind === 'aqua' && e.c.aqua.startedAt) || (e.kind === 'ceremony' && e.c.ceremony.doneAt)) return;
     const quick = { pickup: 'pickupDone', groom: 'groomDone' }[e.kind];
-    e.staff.forEach(sid => { if (staffNotify(sid, { kind: 'remind', title: `${Math.round((st - now) / 60000)} 分鐘後：${EV_LABEL[e.kind]}`, body: evText(e), caseId: e.c.id, key: `rem:${e.kind}:${e.c.id}:${e.start}:${sid}`, actions: ['open', quick, 'ack'].filter(Boolean), needAck: false })) n++; });
+    e.staff.forEach(sid => { if (staffNotify(sid, { via: 'app', kind: 'remind', title: `${Math.round((st - now) / 60000)} 分鐘後：${EV_LABEL[e.kind]}`, body: evText(e), caseId: e.c.id, key: `rem:${e.kind}:${e.c.id}:${e.start}:${sid}`, actions: ['open', quick].filter(Boolean), needAck: false })) n++; });
   });
   return n;
 }
-/** 每小時：逾期與異常，同一件事每天最多提醒一次 */
+/** 每小時：逾期與異常。每件進系統收件匣；LINE 只推一則「今日彙整」給每位相關人員（每天一次） */
 function jobOverdue() {
   const d = today(), before = S.staffMsgs.length;
+  const notifyMany = (ids, opt) => [...new Set(ids.filter(Boolean))].forEach(id => staffNotify(id, { ...opt, via: 'app', key: opt.key ? opt.key + ':' + id : undefined }));
   S.cases.forEach(c => {
     if (c.status === 'closed') return;
     if (c.freezer?.inAt && !c.freezer.outAt && freezerDays(c) >= FREE_FREEZER_DAYS - 1)
@@ -107,22 +121,33 @@ function jobOverdue() {
         notifyMany([c.owners.s5, ...staffByRole('精工').map(s => s.id)], { kind: 'alert', title: `委外子單逾期：${o.name}`, body: `${c.pet.name}・${o.vendor}・已 ${daysBetween(o.orderedAt, d)} 天（${o.status}）`, caseId: c.id, key: `sub:${o.id}:${d}` });
     });
   });
+  const fresh = S.staffMsgs.slice(before), by = {};
+  fresh.forEach(m => (by[m.to] ??= []).push(m));
+  Object.entries(by).forEach(([to, list]) => staffNotify(to, { kind: 'alert', title: `今日待處理異常 ${list.length} 件`, body: list.map(m => '・' + m.title).join('\n') + '\n詳情請到系統收件匣處理', key: `ovd:${d}:${to}`, actions: ['inbox'], needAck: false, via: 'line' }));
   return S.staffMsgs.length - before;
 }
-/** 每 10 分鐘：任務超過門檻沒按「收到」→ 上報店長 */
+/** 每 10 分鐘：沒按「收到」的任務
+ *  只在系統裡的 → 超過門檻先用 LINE 催本人（同一人合併成一則）
+ *  已推過 LINE（或催過）→ 再超過門檻就上報店長 */
 function jobEscalate() {
-  const now = new Date(); let n = 0;
-  S.staffMsgs.filter(m => m.needAck && !m.ackAt && !m.escalatedAt && m.kind !== 'escalate' && !managers().some(x => x.id === m.to) && (now - parseDT(m.at)) / 60000 >= S.escalateMin).forEach(m => {
+  const now = new Date(), lim = S.escalateMin * 60000, nudge = {}; let n = 0;
+  S.staffMsgs.filter(m => m.needAck && !m.ackAt && !m.escalatedAt && m.kind !== 'escalate').forEach(m => {
+    if (m.via === 'app' && !m.nudgedAt) { if (now - parseDT(m.at) >= lim) (nudge[m.to] ??= []).push(m); return; }
+    if (managers().some(x => x.id === m.to) || now - parseDT(m.nudgedAt || m.at) < lim) return;
     m.escalatedAt = nowDT();
     managers().forEach(mg => { staffNotify(mg.id, { kind: 'escalate', title: `${staffName(m.to)} 超過 ${S.escalateMin} 分鐘未回應`, body: `${NOTIFY_KIND[m.kind]}：${m.title}\n發送於 ${nice(m.at)}`, caseId: m.caseId }); n++; });
+  });
+  Object.entries(nudge).forEach(([to, list]) => {
+    const t = nowDT(); list.forEach(m => { m.nudgedAt = t; });
+    staffNotify(to, { kind: 'remind', title: `你有 ${list.length} 則任務還沒按「收到」`, body: list.map(m => '・' + m.title).join('\n') + `\n請到系統收件匣確認，再 ${S.escalateMin} 分鐘沒回應會上報店長`, actions: ['inbox'], needAck: false, via: 'line' }); n++;
   });
   return n;
 }
 const JOBS = {
-  digest: { name: '明日行程', when: '每晚 20:00', fn: jobDigest },
-  remind: { name: '開工前 1 小時提醒', when: '每 10 分鐘', fn: jobReminders },
-  overdue: { name: '逾期與異常檢查', when: '每小時', fn: jobOverdue },
-  escalate: { name: '未回應上報店長', when: '每 10 分鐘', fn: jobEscalate },
+  digest: { name: '明日行程（系統內）', when: '每晚 20:00', fn: jobDigest },
+  remind: { name: '開工前 1 小時提醒（系統內）', when: '每 10 分鐘', fn: jobReminders },
+  overdue: { name: '逾期與異常（LINE 每日彙整）', when: '每小時', fn: jobOverdue },
+  escalate: { name: '未確認任務：催促與上報', when: '每 10 分鐘', fn: jobEscalate },
 };
 function runJob(k) { const n = JOBS[k].fn(); S.jobs[k] = { at: nowDT(), n }; return n; }
 /** 模擬後端排程：開頁面時與每分鐘跑一次；明日行程只在 20:00 後自動發 */
@@ -138,16 +163,50 @@ const QUICK = {
   pickupDone: { label: '完成接體', ok: c => c.status === 's2' && c.pickup?.driverId && !c.pickup.doneAt, run: c => { c.pickup.doneAt = nowDT(); addLog(c, '完成接體（從 LINE 回報）'); } },
   groomDone: { label: '美容完成', ok: c => c.groom && !c.groom.doneAt, run: c => { c.groom.doneAt = nowDT(); addLog(c, '美容淨身完成（從 LINE 回報）'); } },
 };
-function staffUnread(id) { return S.staffMsgs.filter(m => m.to === id && !m.readAt).length; }
+const inInbox = m => m.via === 'line' || m.via === 'app';
+function staffUnread(id) { return S.staffMsgs.filter(m => m.to === id && inInbox(m) && !m.readAt).length; }
 
-/** 估算推播則數與 LINE 官方帳號方案（LINE WORKS 依人頭計費，不按則數） */
+/* ---------- 員工在 LINE 主動查詢（回覆訊息，不計推播額度） ---------- */
+const QUERIES = ['明天', '今天', '待辦'];
+function staffQuery(sid, text) {
+  const q = text.trim(); if (!q) return;
+  const at = nowDT();
+  S.staffMsgs.push({ id: uid(), to: sid, at, kind: 'me', title: q, body: '', actions: [], via: 'in', readAt: at });
+  let title, body;
+  if (q.includes('明')) { const d = dayOffset(1); title = `明日行程 ${d.slice(5)} ${dowLabel(d)}`; body = (worksOn(staff(sid), d) ? '' : '（明天你沒有排班）\n') + scheduleText(sid, d); }
+  else if (q.includes('今')) { const d = today(); title = `今日行程 ${d.slice(5)} ${dowLabel(d)}`; body = scheduleText(sid, d); }
+  else if (q.includes('待辦') || q.includes('任務')) {
+    const pend = S.staffMsgs.filter(m => m.to === sid && m.needAck && !m.ackAt);
+    const mine = S.cases.filter(c => c.status !== 'closed' && c.owners[c.status] === sid).map(c => `・${c.pet.name}（${stage(c.status).name}）下一步：${nextTodo(c) || '—'}`);
+    title = '你的待辦'; body = [pend.length ? `未確認任務 ${pend.length} 則：\n` + pend.map(m => '・' + m.title).join('\n') : '沒有未確認的任務', mine.length ? `你負責的案件：\n${mine.join('\n')}` : ''].filter(Boolean).join('\n\n');
+  } else { title = '可以這樣問我'; body = '傳「明天」看明日行程\n傳「今天」看今日行程\n傳「待辦」看還沒確認的任務'; }
+  S.staffMsgs.push({ id: uid(), to: sid, at, kind: 'reply', title, body, actions: ['inbox'], via: 'reply', readAt: at });
+}
+
+/* ---------- 費用：兩個官方帳號 ---------- */
+const planFor = n => OA_PLANS.find(p => n <= p.quota) || OA_PLANS.at(-1);
+/** 本月實際推播則數，換算成整月 */
 function monthlyPushStats(month = today().slice(0, 7)) {
-  const n = S.staffMsgs.filter(m => m.at.startsWith(month)).length;
   const days = new Date(+month.slice(0, 4), +month.slice(5, 7), 0).getDate();
   const elapsed = month === today().slice(0, 7) ? new Date().getDate() : days;
-  const projected = Math.round(n / Math.max(1, elapsed) * days);
-  const plan = OA_PLANS.find(p => projected <= p.quota) || OA_PLANS.at(-1);
-  return { n, projected, plan };
+  const proj = n => Math.round(n / Math.max(1, elapsed) * days);
+  const sm = S.staffMsgs.filter(m => m.at.startsWith(month));
+  const staffPush = sm.filter(m => m.via === 'line').length;
+  const staffFree = sm.filter(m => m.via === 'app' || m.via === 'reply').length;
+  const ownerPush = S.cases.flatMap(c => c.notices).filter(x => x.at.startsWith(month)).length;
+  return { staffPush, staffFree, ownerPush, staff: proj(staffPush), owner: proj(ownerPush) };
+}
+/** 依每月案量試算三種做法的月費（假設值見畫面說明） */
+function costScenarios(cases, staffN = S.staff.length) {
+  const owner = cases * 8;
+  const staffUrgent = Math.round(cases * 1.8) + 60;            // 當天接體 1＋非 LINE 新諮詢 0.5＋催促 0.3／案；每日異常彙整約 2 人 × 30 天
+  const staffAll = cases * 14 + staffN * 30;                    // 派工與轉階段 10＋開工前提醒 4／案；每人每晚明日行程
+  const fee = arr => arr.reduce((s, x) => s + planFor(x.n).fee, 0);
+  return [
+    { name: '分兩個帳號，員工只推緊急（目前設定）', acc: [{ l: '員工帳號', n: staffUrgent }, { l: '飼主帳號', n: owner }] },
+    { name: '合成一個帳號，員工也只推緊急', acc: [{ l: '同一帳號', n: staffUrgent + owner }] },
+    { name: '合成一個帳號，員工訊息全部推 LINE', acc: [{ l: '同一帳號', n: staffAll + owner }] },
+  ].map(s => ({ ...s, fee: fee(s.acc) }));
 }
 
 /* ---------- 個人行事曆（.ics） ---------- */
@@ -169,10 +228,12 @@ function seedStaffMsgs() {
   const back = (m, min) => { m.at = fmtDT(addMin(new Date(), -min)); return m; };
   const byName = n => S.cases.find(c => c.pet.name === n);
   const dd = byName('豆豆'), qq = byName('球球'), xm = byName('小米'), bd = byName('布丁'), kl = byName('可樂');
-  if (dd) { const m = back(staffNotify(dd.pickup.driverId, { kind: 'task', title: `接體派單：${dd.pickup.date} ${PICKUP_SLOTS.pm.name}（併車 2 點）`, body: routeText(dd), caseId: dd.id, actions: ['open', 'pickupDone', 'ack'] }), 300); m.readAt = m.ackAt = fmtDT(addMin(new Date(), -290)); }
+  if (dd) { const m = back(staffNotify(dd.pickup.driverId, { urgent: dd.pickup.date <= today(), kind: 'task', title: `接體派單：${dd.pickup.date} ${PICKUP_SLOTS.pm.name}（併車 2 點）`, body: routeText(dd), caseId: dd.id, actions: ['open', 'pickupDone', 'ack'] }), 300); m.readAt = m.ackAt = fmtDT(addMin(new Date(), -290)); }
   if (qq) { back(staffNotify(qq.groom.groomerId, { kind: 'task', title: `美容派工：${nice(qq.groom.start)}`, body: `${qq.pet.name}（${qq.pet.species} ${qq.pet.weight}kg）\n告別式在 ${nice(qq.ceremony.start)}`, caseId: qq.id, actions: ['open', 'groomDone', 'ack'] }), 45); }
   if (xm) { const m = back(staffNotify(xm.aqua.techId, { kind: 'task', title: `水化派工：${nice(xm.aqua.start)}`, body: `${xm.pet.name}・${resource(xm.aqua.machineId)?.name}\n開始前須在現場掃碼核對`, caseId: xm.id }), 600); m.readAt = m.ackAt = fmtDT(addMin(new Date(), -590)); }
   if (bd) { back(staffNotify(bd.owners.s4, { kind: 'info', title: `已傳骨骼照片給飼主：${bd.pet.name}`, body: '等待飼主線上確認，確認後會再通知你。', caseId: bd.id }), 900); }
   if (kl) { back(staffNotify(kl.owners.s5, { kind: 'task', title: `${kl.pet.name} 進入「${stage('s5').name}」`, body: `你是這個階段的負責人。\n下一步：委外紀念品子單全部交付`, caseId: kl.id }), 2000).readAt = fmtDT(addMin(new Date(), -1990)); }
+  const drv = dd?.pickup.driverId || 'u2';
+  staffQuery(drv, '明天'); S.staffMsgs.slice(-2).forEach(m => { m.at = fmtDT(addMin(new Date(), -120)); });
   S.staffMsgs.sort((a, b) => a.at.localeCompare(b.at));
 }

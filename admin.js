@@ -3,7 +3,7 @@
    ========================================================= */
 'use strict';
 const A = {}; // 所有按鈕動作
-const UI = { boardQ: '', week: null, day: null, month: null };
+const UI = { boardQ: '', week: null, day: null, month: null, lineTab: 'line', vol: 60 };
 
 function adminShell(active, inner) {
   const nav = [['dash', 'dash', '總覽'], ['board', 'board', '案件看板'], ['new', 'plus', '新增諮詢'], ['calendar', 'calendar', '行事曆與派工'], ['line', 'mobile', '員工 LINE 通知'], ['customers', 'users', '客戶與寵物'], ['catalog', 'flower', '方案與加購品'], ['reports', 'chart', '營運報表'], ['settings', 'settings', '班表與設定']];
@@ -289,7 +289,7 @@ A.viewPhoto = (id, pid) => { const c = getCase(id); const p = c.photos.find(x =>
 A.delPhoto = (id, pid) => { const c = getCase(id); c.photos = c.photos.filter(p => p.id !== pid); addLog(c, '刪除一張照片'); save(); closeModal(); render(); };
 
 function noticeCard(c) {
-  return `<div class="card"><h3>${ico('chat')} LINE 通知飼主</h3>
+  return `<div class="card"><h3>${ico('chat')} LINE 通知飼主 <span class="small muted">（飼主帳號）</span></h3>
     <div class="chat" style="max-height:200px">${c.notices.slice(-6).map(n => `<div class="msg">${esc(n.msg)}<div class="w">${nice(n.at)}</div></div>`).join('') || '<div class="muted small">尚無通知</div>'}</div>
     <div class="row" style="margin-top:8px"><input id="noticeTxt" placeholder="輸入訊息傳給飼主…" style="flex:1"><button class="btn sec" onclick="A.sendNotice('${c.id}')">傳送</button></div></div>`;
 }
@@ -679,43 +679,61 @@ A.addStaff = () => { S.staff.push({ id: 'u' + uid(), name: '新員工', role: '�
 /* ---------- 員工 LINE 通知（模擬手機收件匣＋排程） ---------- */
 function viewLine(sel) {
   sel = sel && staff(sel) ? sel : S.actorId;
-  const st = staff(sel);
+  const st = staff(sel), tab = UI.lineTab || 'line';
   const list = S.staff.map(s => ({ s, un: staffUnread(s.id), pend: S.staffMsgs.filter(m => m.to === s.id && m.needAck && !m.ackAt).length }));
+  const shown = S.staffMsgs.filter(m => m.to === sel && (tab === 'line' ? m.via !== 'app' : inInbox(m))).sort((a, b) => a.at.localeCompare(b.at));
   let changed = false;
-  S.staffMsgs.forEach(m => { if (m.to === sel && !m.readAt) { m.readAt = nowDT(); changed = true; } });
+  shown.forEach(m => { if (!m.readAt) { m.readAt = nowDT(); changed = true; } });
   if (changed) save();
-  const msgs = S.staffMsgs.filter(m => m.to === sel).sort((a, b) => a.at.localeCompare(b.at));
   const stats = monthlyPushStats();
+  const vol = UI.vol || 60, scen = costScenarios(vol);
   const link = t => esc(t).replace(/https?:\/\/\S+/g, u => `<a href="${u}" target="_blank" rel="noopener">${u.length > 40 ? u.slice(0, 40) + '…' : u}</a>`);
   const btn = (m, a) => {
     const c = m.caseId && getCase(m.caseId);
     if (a === 'open') return c ? `<a class="lbtn" href="#/case/${c.id}">開啟案件</a>` : '';
+    if (a === 'inbox') return tab === 'line' ? `<button class="lbtn" onclick="UI.lineTab='app';render()">開啟系統收件匣</button>` : '';
     if (a === 'ack') return m.ackAt ? '' : `<button class="lbtn" onclick="A.lineAck('${m.id}')">收到</button>`;
     const q = QUICK[a]; if (!q || !c) return '';
     return q.ok(c) ? `<button class="lbtn primary" onclick="A.lineQuick('${m.id}','${a}')">${ico('check')} ${q.label}</button>` : `<button class="lbtn" disabled>${q.label}・已完成</button>`;
   };
-  const card = m => `<div class="lmsg k-${m.kind}"><div class="lt">${ico(NOTIFY_ICON[m.kind])} ${NOTIFY_KIND[m.kind]}</div><div class="lh">${esc(m.title)}</div>${m.body ? `<div class="lb">${link(m.body)}</div>` : ''}
+  const card = m => m.kind === 'me' ? `<div class="lmsg me">${esc(m.title)}<div class="lw">${hm(m.at)}</div></div>`
+    : `<div class="lmsg k-${m.kind}"><div class="lt">${ico(NOTIFY_ICON[m.kind])} ${NOTIFY_KIND[m.kind]}<span class="sp"></span><span class="via v-${m.via}">${tab === 'line' ? VIA_LABEL[m.via] : m.via === 'line' ? '已推 LINE' : '僅系統'}</span></div><div class="lh">${esc(m.title)}</div>${m.body ? `<div class="lb">${link(m.body)}</div>` : ''}
     <div class="lbtns">${m.actions.map(a => btn(m, a)).join('')}</div>
-    <div class="lw">${nice(m.at).slice(5)}${m.needAck ? (m.ackAt ? `・已回覆收到 ${hm(m.ackAt)}` : '・<b>尚未回覆</b>') : ''}${m.escalatedAt ? '・已上報店長' : ''}</div></div>`;
+    <div class="lw">${nice(m.at).slice(5)}${m.needAck ? (m.ackAt ? `・已回覆收到 ${hm(m.ackAt)}` : '・<b>尚未回覆</b>') : ''}${m.nudgedAt ? '・已用 LINE 催促' : ''}${m.escalatedAt ? '・已上報店長' : ''}</div></div>`;
+  const planTxt = n => { const p = planFor(n); return `${p.name}（${p.fee ? 'NT$' + p.fee.toLocaleString() : '免費'}）`; };
   return adminShell('line', `
-    <div class="page-head"><div><h1>員工 LINE 通知</h1><div class="muted">模擬系統推播到每位員工的 LINE。任務類訊息要按「收到」，超過 ${S.escalateMin} 分鐘沒回應會自動上報店長</div></div></div>
+    <div class="page-head"><div><h1>員工 LINE 通知</h1><div class="muted">員工與飼主分開兩個 LINE 官方帳號。員工帳號只推緊急訊息，其他通知留在系統收件匣；任務超過 ${S.escalateMin} 分鐘沒按「收到」，先用 LINE 催本人，再沒回應就上報店長</div></div></div>
     <div class="line-wrap">
       <div class="card staff-list"><h3>員工</h3>${list.map(x => `<a href="#/line/${x.s.id}" class="${x.s.id === sel ? 'on' : ''}"><span>${esc(x.s.name)}<span class="muted small">　${x.s.role}</span></span><span class="sp"></span>${x.un ? `<span class="badge red">${x.un} 未讀</span>` : ''}${x.pend ? `<span class="badge amber">${x.pend} 待回覆</span>` : ''}</a>`).join('')}</div>
-      <div class="phone"><div class="ph-head"><div><b>安息水化・工作通知</b><div class="small">${esc(S.channel)}・${esc(st.name)} 的手機</div></div></div>
-        <div class="ph-body" id="phBody">${msgs.map(card).join('') || '<div class="empty small">還沒有收到通知</div>'}</div></div>
+      <div class="phone"><div class="ph-head"><div><b>${tab === 'line' ? OA_NAME.staff : '安息水化營運系統'}</b><div class="small">${tab === 'line' ? 'LINE 官方帳號（員工專用）' : '系統收件匣（手機網頁）'}・${esc(st.name)} 的手機</div></div></div>
+        <div class="ph-tabs"><button class="${tab === 'line' ? 'on' : ''}" onclick="UI.lineTab='line';render()">LINE</button><button class="${tab === 'app' ? 'on' : ''}" onclick="UI.lineTab='app';render()">系統收件匣</button></div>
+        <div class="ph-body" id="phBody">${shown.map(card).join('') || '<div class="empty small">還沒有訊息</div>'}</div>
+        ${tab === 'line' ? `<div class="ph-input"><div class="chips">${QUERIES.map(q => `<button onclick="A.lineAsk('${sel}','${q}')">${q}</button>`).join('')}</div>
+          <form onsubmit="A.lineAsk('${sel}',this.q.value);return false"><input name="q" placeholder="傳訊息給員工帳號…" autocomplete="off"><button class="btn sm">傳送</button></form></div>` : ''}</div>
       <div>
         <div class="card"><h3>${ico('clock')} 自動排程（模擬後端 cron）</h3>
           <table><tr><th>排程</th><th>頻率</th><th>上次執行</th><th></th></tr>
-          ${Object.entries(JOBS).map(([k, j]) => `<tr><td>${j.name}</td><td class="small">${j.when}</td><td class="small">${S.jobs[k] ? `${nice(S.jobs[k].at).slice(5)}<br>發出 ${S.jobs[k].n} 則` : '—'}</td><td><button class="btn sec sm" onclick="A.runJob('${k}')">立即執行</button></td></tr>`).join('')}</table>
-          <p class="small muted">開著這個頁面時，每分鐘會自動跑「提醒／逾期／上報」；「明日行程」只在 20:00 之後自動發。同一件事不會重複推播。</p>
-          <div class="row"><span class="small">未回應上報門檻</span><select onchange="S.escalateMin=+this.value;save();render()">${[30, 15, 5, 1].map(v => opt(v, v + ' 分鐘' + (v === 1 ? '（示範用）' : ''), S.escalateMin)).join('')}</select></div>
+          ${Object.entries(JOBS).map(([k, j]) => `<tr><td>${j.name}</td><td class="small">${j.when}</td><td class="small">${S.jobs[k] ? `${nice(S.jobs[k].at).slice(5)}<br>產生 ${S.jobs[k].n} 則` : '—'}</td><td><button class="btn sec sm" onclick="A.runJob('${k}')">立即執行</button></td></tr>`).join('')}</table>
+          <p class="small muted">開著這個頁面時，每分鐘會自動跑「提醒／逾期／催促」；「明日行程」只在 20:00 之後自動產生。同一件事不會重複通知。</p>
+          <div class="row"><span class="small">未確認門檻</span><select onchange="S.escalateMin=+this.value;save();render()">${[30, 15, 5, 1].map(v => opt(v, v + ' 分鐘' + (v === 1 ? '（示範用）' : ''), S.escalateMin)).join('')}</select></div>
         </div>
-        <div class="card"><h3>${ico('chart')} 推播量與費用估算</h3>
-          <div class="row" style="margin-bottom:8px"><span class="small">通道</span><select onchange="S.channel=this.value;save();render()">${['LINE 官方帳號', 'LINE WORKS'].map(v => opt(v, v, S.channel)).join('')}</select></div>
-          <div>本月已推播 <b>${stats.n}</b> 則，照目前速度整月約 <b>${stats.projected}</b> 則。</div>
-          ${S.channel === 'LINE 官方帳號'
-            ? `<div class="infobox">建議方案：<b>${stats.plan.name}</b>${stats.plan.fee ? `（NT$${stats.plan.fee.toLocaleString()}／月，未稅，${stats.plan.quota.toLocaleString()} 則）` : `（免費，${stats.plan.quota} 則）`}<br><span class="small">主動推播按收件人數計則，回覆訊息不計。費率為 2026-11-01 起的台灣方案。</span></div>`
-            : `<div class="infobox">LINE WORKS 依「人數 × 月費」計費，不按則數；台灣價格未公開，需向代理商詢價。員工需另裝 LINE WORKS App。</div>`}
+        <div class="card"><h3>${ico('chart')} 兩個官方帳號的費用</h3>
+          <table><tr><th>帳號</th><th class="num">本月已推</th><th class="num">整月約</th><th>建議方案</th></tr>
+            <tr><td>員工帳號<div class="small muted">另有 ${stats.staffFree} 則留在系統或用回覆，免費</div></td><td class="num">${stats.staffPush}</td><td class="num">${stats.staff}</td><td>${planTxt(stats.staff)}</td></tr>
+            <tr><td>飼主帳號</td><td class="num">${stats.ownerPush}</td><td class="num">${stats.owner}</td><td>${planTxt(stats.owner)}</td></tr></table>
+          <h4 style="margin:14px 0 6px">依案量試算</h4>
+          <div class="row"><span class="small">每月案量</span><input type="number" min="1" value="${vol}" style="width:80px" onchange="UI.vol=Math.max(1,+this.value||60);render()"><span class="small muted">案</span></div>
+          <table style="margin-top:6px"><tr><th>做法</th><th class="num">每月則數</th><th class="num">月費（未稅）</th></tr>
+            ${scen.map((s, i) => `<tr class="${i === 0 ? 'cur' : ''}"><td>${s.name}</td><td class="num small">${s.acc.map(a => `${a.l} ${a.n.toLocaleString()}<br>${planTxt(a.n)}`).join('<br>')}</td><td class="num"><b>NT$${s.fee.toLocaleString()}</b></td></tr>`).join('')}</table>
+          <p class="small muted">假設：飼主每案約 8 則；員工緊急推播每案約 1.8 則（當天接體、非 LINE 來源的新諮詢、催促）加每日異常彙整約 60 則；全部推 LINE 時每案約 14 則加每人每晚一則明日行程。只算推播，回覆不計。費率為 2026-11-01 起的台灣方案；高用量超過 6,000 則另計。</p>
+        </div>
+        <div class="card"><h3>${ico('settings')} 帳號設定重點</h3>
+          <ul class="small" style="margin:0;padding-left:18px;line-height:1.8">
+            <li><b>${OA_NAME.owner}</b>（飼主帳號）：對外，申請認證；客服用官方帳號管理 App 回覆飼主</li>
+            <li><b>${OA_NAME.staff}</b>（員工帳號）：內部，不需認證；員工加好友後在系統綁定身分</li>
+            <li>兩個帳號要建在<b>同一個 Provider</b> 底下，同一位員工在兩邊的 userId 才會一樣</li>
+            <li>員工的工作行程也會同步到手機行事曆（下方），開工前 1 小時由手機提醒，不佔 LINE 額度</li>
+          </ul>
         </div>
         <div class="card"><h3>${ico('calendar')} 個人行事曆</h3>
           <p class="small muted">每個派工都會同步到員工手機的行事曆，開始前 1 小時跳提醒。正式版提供每人專屬的訂閱網址，加入一次之後自動更新；原型先用下載檔示範。</p>
@@ -724,6 +742,7 @@ function viewLine(sel) {
       </div>
     </div>`);
 }
+A.lineAsk = (sid, q) => { if (!q || !q.trim()) return; staffQuery(sid, q); save(); render(); };
 A.lineAck = mid => { const m = S.staffMsgs.find(x => x.id === mid); m.ackAt = nowDT(); m.readAt ||= m.ackAt; const c = m.caseId && getCase(m.caseId); if (c && m.kind === 'task') addLog(c, `${staffName(m.to)} 在 LINE 回覆「收到」：${m.title}`, staffName(m.to)); save(); render(); };
 A.lineQuick = (mid, a) => {
   const m = S.staffMsgs.find(x => x.id === mid); const c = getCase(m.caseId); if (!QUICK[a].ok(c)) return;
