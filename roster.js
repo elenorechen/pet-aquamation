@@ -6,6 +6,7 @@
    - 規則檢查：一例一休、連續上班不超過 6 天、各職務最低人力、派工落在休假或班外
    - 打卡：員工在員工 LINE 帳號按「上班／下班打卡」（正式版用 LIFF 取 GPS），
      距店面超過 200 公尺標記異常；上班 15 分鐘後未打卡，提醒本人並通知店長
+   - 補登／修改：店長更正時原始打卡不刪除（標記作廢並保留），每次更正寫入 S.punchLog（誰、何時、原因）
    ========================================================= */
 'use strict';
 
@@ -52,6 +53,7 @@ const shiftText = code => { const sh = SHIFTS[code]; return sh.start ? `${sh.nam
 function ensureRosterState() {
   S.roster ??= {};
   S.punches ??= [];
+  S.punchLog ??= [];
   S.leaveReqs ??= [];
   S.minCover ??= { 司機: 1, 禮儀師: 1, 水化技師: 1 };
   S.oncallRoles ??= ['司機'];
@@ -64,6 +66,7 @@ function ensureRosterState() {
     else if (fresh) assignOncall(mm);
   });
   if (!S.punches.length) seedPunches();
+  if (!S.fixDemo) { seedMissingOut(); S.fixDemo = true; }
   if (!S.leaveReqs.length && !S.leaveSeeded) { seedLeave(); S.leaveSeeded = true; }
 }
 
@@ -277,13 +280,14 @@ function decideLeave(id, ok) {
 }
 
 /* ---------- LINE 打卡 ---------- */
-function punchesOf(sid, date) { return S.punches.filter(p => p.staffId === sid && !p.callout && p.at.startsWith(date)).sort((a, b) => a.at.localeCompare(b.at)); }
+const livePunch = p => !p.voidAt;   // 被店長更正掉的打卡保留在資料裡，但不再計算
+function punchesOf(sid, date) { return S.punches.filter(p => p.staffId === sid && !p.callout && livePunch(p) && p.at.startsWith(date)).sort((a, b) => a.at.localeCompare(b.at)); }
 /** 夜間待命被叫出勤：以待命那天為準，可跨午夜 */
 function calloutsOf(sid, date) {
-  const ins = S.punches.filter(p => p.staffId === sid && p.callout && p.type === 'in' && p.oncallDate === date);
+  const ins = S.punches.filter(p => p.staffId === sid && p.callout && livePunch(p) && p.type === 'in' && p.oncallDate === date);
   return ins.map(p => { const o = S.punches.find(q => q.callout && q.type === 'out' && q.pairId === p.id); return { in: p.at, out: o?.at || null, mins: o ? minsBetween(p.at, o.at) : 0 }; });
 }
-const openCallout = sid => S.punches.find(p => p.staffId === sid && p.callout && p.type === 'in' && !S.punches.some(q => q.pairId === p.id));
+const openCallout = sid => S.punches.find(p => p.staffId === sid && p.callout && livePunch(p) && p.type === 'in' && !S.punches.some(q => q.pairId === p.id));
 const minsBetween = (a, b) => Math.round((parseDT(b) - parseDT(a)) / 60000);
 /** 某人某天的出勤 */
 function attendanceOf(sid, date) {
@@ -295,7 +299,7 @@ function attendanceOf(sid, date) {
     r.worked = minsBetween(pin.at, pout.at);
     r.ot = sh.work && !sh.oncall ? Math.max(0, r.worked - 9 * 60) : r.worked;   // 班內含 1 小時休息；待命或休假日出勤全算加班
   }
-  if (ps.some(p => !p.ok)) r.flags.push('位置異常');
+  if (ps.some(p => !p.ok && !p.locAck)) r.flags.push('位置異常');
   if (pin && !sh.work) r.flags.push(`${sh.name}出勤`);
   if (sh.oncall && pin) r.flags.push('待命出勤');
   if (pin && !pout && date < today()) r.flags.push('缺下班卡');
@@ -305,6 +309,8 @@ function attendanceOf(sid, date) {
   r.calloutMins = r.callouts.reduce((s, x) => s + x.mins, 0);
   r.ot += r.calloutMins;   // 待命被叫出勤的時間全部算加班
   if (r.callouts.length) r.flags.push(`待命出勤 ${r.callouts.length} 次`);
+  r.fixes = punchFixes(sid, date);
+  if (r.fixes.length) r.flags.push('已更正');
   return r;
 }
 /** 待命的人按「待命出勤／待命結束」 */
@@ -356,8 +362,60 @@ function jobAttendance() {
     miss.push(`${st.name}（${shiftText(a.code)}${jobs ? `，今天還有 ${jobs} 個派工` : ''}）`);
     if (staffNotify(st.id, { kind: 'alert', title: '你還沒打上班卡', body: `今日班別：${shiftText(a.code)}\n已到班請按選單的「上班打卡」；如果今天請假，請告訴店長`, key: `att:${d}:${st.id}`, actions: [], needAck: false, via: 'line' })) n++;
   });
-  if (miss.length) managers().forEach(mg => { if (staffNotify(mg.id, { kind: 'alert', title: `上班未打卡 ${miss.length} 人`, body: miss.join('\n') + '\n可在「排班與出勤」標記請假並自動改派', key: `attm:${d}:${miss.length}:${mg.id}`, actions: ['roster'], needAck: false, via: 'line' })) n++; });
+  if (miss.length) managers().forEach(mg => { if (staffNotify(mg.id, { kind: 'alert', title: `上班未打卡 ${miss.length} 人`, body: miss.join('\n') + '\n可在「排班與出勤」補登打卡，或標記請假並自動改派', key: `attm:${d}:${miss.length}:${mg.id}`, actions: ['roster'], needAck: false, via: 'line' })) n++; });
   return n;
+}
+
+/* ---------- 店長補登／修改打卡 ---------- */
+const PUNCH_TYPE = { in: '上班', out: '下班', loc: '位置' };
+/** 某人某天的更正紀錄（S.punchLog） */
+const punchFixes = (sid, date) => (S.punchLog || []).filter(x => x.staffId === sid && x.date === date);
+const fixText = x => x.type === 'loc' ? `店長確認位置異常（${x.reason}）`
+  : `${x.from ? '修改' : '補登'}${PUNCH_TYPE[x.type]} ${x.from ? hm(x.from) : '無'}→${x.to ? hm(x.to) : '刪除'}（${x.reason}）`;
+/**
+ * 店長更正某人某天的上下班打卡。
+ * vals：{ in: 'HH:MM' | '', out: 'HH:MM' | '' }（空字串＝刪除該筆），locAck：確認位置異常
+ * 原始打卡不刪除，標記 voidAt／voidBy／voidReason；新的一筆 via='補登'，fixOf 指向被更正的那筆。
+ */
+function fixPunches(sid, date, vals, reason, locAck = false) {
+  reason = (reason || '').trim();
+  const by = managers()[0]?.id || null, now = nowDT(), errs = [];
+  if (!reason) errs.push('請填寫更正原因');
+  const dt = t => t ? `${date}T${t}` : '';
+  const want = { in: dt(vals.in), out: dt(vals.out) };
+  if (want.in && want.out && want.out <= want.in) errs.push('下班時間要晚於上班時間（跨午夜的出勤請用「待命出勤」）');
+  if (!want.in && want.out) errs.push('有下班卡就要有上班卡');
+  if ([want.in, want.out].some(x => x && x > now)) errs.push('不能補登未來的時間');
+  if (errs.length) return { n: 0, errs };
+  const ps = punchesOf(sid, date), log = [];
+  ['in', 'out'].forEach(type => {
+    const mine = ps.filter(p => p.type === type);
+    const cur = type === 'in' ? mine[0] : mine[mine.length - 1];
+    if ((cur?.at || '') === want[type] && mine.length <= 1) return;   // 沒有變更
+    mine.forEach(p => Object.assign(p, { voidAt: now, voidBy: by, voidReason: reason }));
+    let np = null;
+    if (want[type]) { np = { id: uid(), staffId: sid, at: want[type], type, ok: true, via: '補登', by, reason, fixOf: cur?.id || null, fixAt: now }; S.punches.push(np); }
+    log.push({ id: uid(), staffId: sid, date, type, from: cur?.at || null, to: want[type] || null, reason, by, at: now });
+  });
+  if (locAck) {
+    const bad = punchesOf(sid, date).filter(p => !p.ok && !p.locAck);
+    if (bad.length) { bad.forEach(p => { p.locAck = { by, at: now, reason }; }); log.push({ id: uid(), staffId: sid, date, type: 'loc', from: null, to: null, reason, by, at: now }); }
+  }
+  if (!log.length) return { n: 0, errs: ['沒有變更'] };
+  S.punchLog.push(...log);
+  const a = attendanceOf(sid, date);
+  staffNotify(sid, { kind: 'info', title: `出勤紀錄已更正：${date.slice(5)} ${dowLabel(date)}`,
+    body: `${log.map(x => fixText(x)).join('\n')}\n目前：上班 ${a.in ? hm(a.in) : '—'}、下班 ${a.out ? hm(a.out) : '—'}\n由 ${staffName(by) || '店長'} 更正，有疑問請找店長`, needAck: false, via: 'app' });
+  return { n: log.length, errs: [] };
+}
+/** 某月到今天為止還沒處理的打卡異常（給店長補登） */
+function punchTodo(month) {
+  const out = [];
+  monthDates(month).filter(d => d <= today()).forEach(d => S.staff.forEach(st => {
+    const a = attendanceOf(st.id, d), f = a.flags.filter(x => ['未打卡', '缺下班卡', '位置異常'].includes(x));
+    if (f.length) out.push({ sid: st.id, date: d, flags: f });
+  }));
+  return out.sort((a, b) => b.date.localeCompare(a.date));
 }
 
 /** 出勤紀錄 CSV（勞基法第 30 條：出勤紀錄記載至分鐘，保存 5 年） */
@@ -366,7 +424,7 @@ function punchesCSV(month) {
   monthDates(month).filter(d => d <= today()).forEach(d => S.staff.forEach(st => {
     const a = attendanceOf(st.id, d);
     if (!isWork(a.code) && !a.in) return;
-    rows.push([d, st.name, st.role, SHIFTS[a.code].name, a.in ? hm(a.in) : '', a.out ? hm(a.out) : '', a.worked, a.late, a.ot - a.calloutMins, a.flags.filter(f => !f.startsWith('待命出勤')).join('、')]);
+    rows.push([d, st.name, st.role, SHIFTS[a.code].name, a.in ? hm(a.in) : '', a.out ? hm(a.out) : '', a.worked, a.late, a.ot - a.calloutMins, [...a.flags.filter(f => !f.startsWith('待命出勤') && f !== '已更正'), ...a.fixes.map(fixText)].join('、')]);
     a.callouts.forEach(x => rows.push([d, st.name, st.role, '夜間待命出勤', nice(x.in), x.out ? nice(x.out) : '', x.mins, 0, x.mins, x.out ? '' : '尚未結束']));
   }));
   return rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
@@ -398,6 +456,17 @@ function seedPunches() {
     const pin = { id: uid(), staffId: id, at: fmtDT(tin), type: 'in', callout: true, oncallDate: d, ok: true, via: 'LINE' };
     S.punches.push(pin, { id: uid(), staffId: id, at: fmtDT(tout), type: 'out', callout: true, oncallDate: d, pairId: pin.id, ok: true, via: 'LINE' });
   }));
+}
+/** 示範：前幾天有人忘了打下班卡（給店長補登用） */
+function seedMissingOut() {
+  const d0 = today(), picks = [];
+  for (let k = 1; k <= 10 && picks.length < 2; k++) {
+    const d = dayOffset(-k);
+    if (monthOf(d) !== monthOf(d0)) break;
+    const p = S.punches.filter(p => !p.callout && p.via === 'LINE' && p.type === 'out' && p.at.startsWith(d) && staff(p.staffId)?.role !== '管理者' && !picks.some(x => x.staffId === p.staffId))[k % 3];
+    if (p) picks.push(p);
+  }
+  S.punches = S.punches.filter(p => !picks.includes(p));
 }
 function seedLeave() {
   const d1 = dayOffset(9), d2 = dayOffset(16);

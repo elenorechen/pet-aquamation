@@ -310,3 +310,15 @@ table.roster td.occ.short{background:var(--red-soft);color:var(--red)}
 table.roster tr.ocrow .nm .i{color:#2a2938}
 .richmenu.c4{grid-template-columns:repeat(4,1fr)}
 .richmenu button.oc .i{color:#c79a00}
+
+/* 補登打卡 */
+input.attdate{font-size:13px;padding:2px 6px;margin-left:6px}
+.fixmark{display:inline-block;font-size:10px;line-height:16px;padding:0 4px;border-radius:4px;background:#eceaf3;color:#5b5a6e;vertical-align:1px}
+.todo{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.todochip{border:1px solid var(--line);background:#fff;border-radius:99px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer;color:var(--ink)}
+.todochip:hover{border-color:var(--primary);color:var(--primary)}
+.reasons{flex-wrap:wrap;gap:6px;margin-top:6px}
+details.fixlog{margin:10px 0}
+details.fixlog summary{cursor:pointer;font-size:13px;color:var(--muted)}
+details.fixlog summary .i{width:14px;height:14px;vertical-align:-2px}
+details.fixlog table{margin-top:6px;font-size:13px}
