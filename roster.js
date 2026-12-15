@@ -215,7 +215,7 @@ function rosterIssues(month) {
 function reassignDay(sid, date) {
   const done = [], fail = [];
   const who = () => staff(sid).name;
-  S.cases.filter(c => c.status !== 'closed').forEach(c => {
+  S.cases.filter(c => !isDone(c)).forEach(c => {
     const p = c.pickup;
     if (p?.driverId === sid && p.date === date && !p.doneAt) {
       const d = dispatchPickup(c, date, p.slot);
@@ -272,7 +272,8 @@ function leaveImpact(r) {
 }
 function decideLeave(id, ok) {
   const r = S.leaveReqs.find(x => x.id === id); if (!r || r.status !== 'pending') return null;
-  r.status = ok ? 'approved' : 'rejected'; r.by = actor().name; r.decidedAt = nowDT();
+  if (!can('roster')) return null;
+  r.status = ok ? 'approved' : 'rejected'; r.by = actor().id; r.decidedAt = nowDT();
   let res = null;
   if (ok) res = setLeave(r.staffId, r.date, r.type);
   staffNotify(r.staffId, { kind: 'info', title: `劃休${ok ? '已核准' : '未核准'}：${r.date.slice(5)} ${dowLabel(r.date)}`, body: ok ? `已排入班表（${SHIFTS[r.type].name}）${res?.done.length ? `\n當天派工已改派：\n${res.done.join('\n')}` : ''}` : '店長未核准，請再與店長討論。', needAck: false, via: 'app' });
@@ -379,7 +380,8 @@ const fixText = x => x.type === 'loc' ? `店長確認位置異常（${x.reason}�
  */
 function fixPunches(sid, date, vals, reason, locAck = false) {
   reason = (reason || '').trim();
-  const by = managers()[0]?.id || null, now = nowDT(), errs = [];
+  const by = actor().id, now = nowDT(), errs = [];
+  if (!can('roster')) return { errs: [permNote('roster')] };
   if (!reason) errs.push('請填寫更正原因');
   const dt = t => t ? `${date}T${t}` : '';
   const want = { in: dt(vals.in), out: dt(vals.out) };

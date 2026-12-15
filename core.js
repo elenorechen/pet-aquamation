@@ -44,7 +44,10 @@ const STAGES = [
   { key: 'closed', name: '已結案', short: '結案', role: null, c: 'var(--closed)' },
 ];
 const ORDER = STAGES.map(s => s.key);
-const stage = k => STAGES.find(s => s.key === k);
+const CANCELLED = { key: 'cancelled', name: '已取消', short: '已取消', role: null, c: 'var(--closed)' };
+const stage = k => STAGES.find(s => s.key === k) || (k === 'cancelled' ? CANCELLED : undefined);
+/** 已結案或已取消：不再派工、催辦、計費 */
+const isDone = c => c.status === 'closed' || c.status === 'cancelled';
 const stageIdx = k => ORDER.indexOf(k);
 
 const PICKUP_SLOTS = {
@@ -77,8 +80,8 @@ function migrateIcons() {
 }
 function load() {
   const raw = localStorage.getItem(LS_KEY);
-  if (raw) { try { S = JSON.parse(raw); ensureNotifyState(); migrateIcons(); ensureRosterState(); return; } catch (e) { /* 損毀則重建 */ } }
-  S = seed(); ensureNotifyState(); ensureRosterState(); seedStaffMsgs(); save();
+  if (raw) { try { S = JSON.parse(raw); ensureNotifyState(); migrateIcons(); ensureRosterState(); ensureCaseState(); return; } catch (e) { /* 損毀則重建 */ } }
+  S = seed(); ensureNotifyState(); ensureRosterState(); ensureCaseState(); seedStaffMsgs(); save();
 }
 
 const getCase = id => S.cases.find(c => c.id === id);
@@ -89,6 +92,17 @@ const addon = id => S.addons.find(a => a.id === id);
 const hospital = id => S.hospitals.find(h => h.id === id);
 const resource = id => S.resources.find(r => r.id === id);
 const actor = () => staff(S.actorId) || S.staff[0];
+/* ---------- 權限：依登入者的職務 ---------- */
+const PERMS = {
+  pay: { roles: ['管理者', '客服', '禮儀師'], name: '收款與開立電子發票' },
+  refund: { roles: ['管理者'], name: '取消案件、退款、作廢發票' },
+  price: { roles: ['管理者'], name: '修改價格與商城上架' },
+  staff: { roles: ['管理者'], name: '員工、職務、分潤與設備' },
+  roster: { roles: ['管理者'], name: '排班、核准劃休、補登打卡、夜間待命' },
+  delLead: { roles: ['管理者', '客服'], name: '刪除潛客' },
+};
+const can = k => PERMS[k].roles.includes(actor().role);
+const permNote = k => `「${PERMS[k].name}」只有${PERMS[k].roles.join('、')}可以操作`;
 /** 當天（傳日期）或該時刻（傳日期時間）是否在班；班表在 roster.js */
 const worksOn = (st, x) => x.length > 10 ? worksAt(st, x, x) : isWork(rosterCode(st, x));
 
@@ -131,32 +145,51 @@ function barcodeSVG(text, h = 56) {
 }
 
 /* ---------- 計價與帳務 ---------- */
-function planPrice(c) {
-  const p = plan(c.planId); if (!p) return 0;
-  const w = +c.pet.weight || 0;
-  return p.base + Math.max(0, Math.ceil(w - p.baseKg)) * p.perKg;
-}
+/* 價格鎖在案件上：選方案、加購的當下記下單價，之後改價目表不影響已建立的案件 */
+const snapOf = p => p ? { id: p.id, name: p.name, base: p.base, baseKg: p.baseKg, perKg: p.perKg, at: nowDT() } : null;
+function snapPlan(c) { c.planSnap = snapOf(plan(c.planId)); }
+const planOf = c => c.planSnap?.id === c.planId ? c.planSnap : plan(c.planId);
+const priceFor = (p, w) => p ? p.base + Math.max(0, Math.ceil((+w || 0) - p.baseKg)) * p.perKg : 0;
+const planPrice = c => priceFor(planOf(c), c.pet.weight);
+const linePrice = a => a.price ?? addon(a.addonId)?.price ?? 0;
+const lineName = a => addon(a.addonId)?.name || a.name || '已下架品項';
+/** 報價確認時記下的方案與金額；之後改方案或體重要請飼主重新確認 */
+const quoteOf = c => ({ at: nowDT(), planId: c.planId, weight: +c.pet.weight || 0, planAmt: planPrice(c), total: billTotal(c) });
+const quoteChanged = c => !!c.quote && (c.quote.planId !== c.planId || c.quote.planAmt !== planPrice(c));
+
 function freezerDays(c) {
   if (!c.freezer?.inAt) return 0;
   const end = c.freezer.outAt ? c.freezer.outAt.slice(0, 10) : today();
   return daysBetween(c.freezer.inAt, end) + 1;
 }
-const freezerFee = c => Math.max(0, freezerDays(c) - FREE_FREEZER_DAYS) * FREEZER_FEE;
+/** 飼主決定好的日子：告別式那天、或選「不儀式」那天。之後等水化排程是我們的事，不再收冰存費 */
+const fzDecided = c => c.ceremony?.type === '告別式' ? c.ceremony.start?.slice(0, 10) : c.ceremony?.type === '不儀式' ? c.ceremony.at?.slice(0, 10) : null;
+function freezerBillEnd(c) { return [fzDecided(c), c.freezer?.outAt?.slice(0, 10), c.cancel?.at.slice(0, 10), today()].filter(Boolean).sort()[0]; }
+const freezerBillDays = c => c.freezer?.inAt ? Math.max(0, daysBetween(c.freezer.inAt, freezerBillEnd(c)) + 1) : 0;
+/** 還在累計冰存費（每天會多一筆） */
+const fzAccruing = c => !!c.freezer?.inAt && !c.freezer.outAt && !isDone(c) && !(fzDecided(c) && fzDecided(c) <= today());
+const freezerFee = c => Math.max(0, freezerBillDays(c) - FREE_FREEZER_DAYS) * FREEZER_FEE;
 function billItems(c) {
-  const items = []; const p = plan(c.planId);
-  if (p) items.push({ name: `${p.name}（${c.pet.weight || 0} kg）`, amt: planPrice(c), kind: 'plan' });
+  const items = []; const p = planOf(c);
+  if (p) items.push({ key: 'plan', name: `${p.name}（${c.pet.weight || 0} kg）`, amt: planPrice(c), kind: 'plan' });
   c.addons.forEach(a => {
-    const ad = addon(a.addonId); if (!ad) return;
-    items.push({ name: ad.name + (a.qty > 1 ? ` ×${a.qty}` : '') + (ad.cat === '紙紮代燒' ? '（外購代燒費）' : '') + (a.online ? '〔線上商城〕' : ''), amt: ad.price * a.qty, kind: ad.cat, online: !!a.online });
+    const ad = addon(a.addonId); const cat = ad?.cat || a.cat;
+    items.push({ key: 'ad:' + a.lineId, name: lineName(a) + (a.qty > 1 ? ` ×${a.qty}` : '') + (cat === '紙紮代燒' ? '（外購代燒費）' : '') + (a.online ? '〔線上商城〕' : ''), amt: linePrice(a) * a.qty, kind: cat, online: !!a.online });
   });
   const ff = freezerFee(c);
-  if (ff) items.push({ name: `冰存逾 ${FREE_FREEZER_DAYS} 日（${freezerDays(c) - FREE_FREEZER_DAYS} 日 × ${FREEZER_FEE}）`, amt: ff, kind: 'freezer' });
+  if (ff) items.push({ key: 'freezer', name: `冰存逾 ${FREE_FREEZER_DAYS} 日（${freezerBillDays(c) - FREE_FREEZER_DAYS} 日 × ${FREEZER_FEE}）`, amt: ff, kind: 'freezer' });
   return items;
 }
 const billTotal = c => billItems(c).reduce((s, i) => s + i.amt, 0);
 const paid = c => c.payments.reduce((s, p) => s + p.amount, 0);
-const due = c => billTotal(c) - paid(c);
+const refunded = c => -c.payments.filter(p => p.amount < 0).reduce((s, p) => s + p.amount, 0);
+const due = c => c.status === 'cancelled' ? 0 : billTotal(c) - paid(c);
 
+const liveInv = c => c.invoices.filter(i => !i.voidAt);
+const invNet = inv => inv.total - (inv.allow || []).reduce((s, a) => s + a.amt, 0);
+/** 電子發票每兩個月一期；同期內可以作廢，跨期只能開折讓單 */
+const invPeriod = s => s.slice(0, 4) + '-' + Math.ceil(+s.slice(5, 7) / 2);
+const canVoidInv = inv => !inv.voidAt && !(inv.allow || []).length && invPeriod(inv.at) === invPeriod(nowDT());
 function issueInvoice(c, items, total, carrier) {
   S.counters.invoice += 1;
   const sales = Math.round(total / 1.05);
@@ -169,20 +202,80 @@ function takePayment(c, { amount, method, carrier, items, online }) {
   if (amount <= 0) return null;
   let invItems = items;
   if (!invItems) {
-    invItems = c.invoices.length ? [{ name: '追加項目補收', amt: amount }] : billItems(c).filter(i => !i.online).map(i => ({ name: i.name, amt: i.amt }));
+    // 只開這次新增或變動的項目（例如補收冰存費），不會寫成籠統的「追加項目」
+    const billed = {};
+    liveInv(c).forEach(inv => inv.items.forEach(it => { if (it.key) billed[it.key] = (billed[it.key] || 0) + it.amt; }));
+    invItems = billItems(c).filter(i => !i.online).map(i => ({ key: i.key, name: i.name + (billed[i.key] ? '（差額）' : ''), amt: i.amt - (billed[i.key] || 0) })).filter(i => i.amt);
     const sum = invItems.reduce((s, i) => s + i.amt, 0);
     if (sum !== amount) invItems = [{ name: '服務費用', amt: amount }];
   }
   const inv = issueInvoice(c, invItems, amount, carrier);
-  c.payments.push({ id: uid(), amount, method, at: nowDT(), by: online ? '飼主（線上）' : actor().name, invoiceNo: inv.no, online: !!online });
+  c.payments.push({ id: uid(), amount, method, at: nowDT(), by: online ? '飼主（線上）' : actor().name, byId: online ? null : actor().id, invoiceNo: inv.no, online: !!online });
   addLog(c, `收款 ${money(amount)}（${method}）`, online ? '飼主' : undefined);
   return inv;
+}
+
+/** 退款：同期發票整張作廢，其餘開折讓單（從最新的發票開始沖） */
+function refundCase(c, amount, method, reason) {
+  const now = nowDT(), done = []; let left = amount;
+  [...liveInv(c)].reverse().forEach(inv => {
+    if (left <= 0) return;
+    const x = Math.min(left, invNet(inv)); if (x <= 0) return;
+    if (x === inv.total && canVoidInv(inv)) { inv.voidAt = now; inv.voidReason = reason; done.push(`作廢發票 ${inv.no}`); }
+    else { S.counters.allow = (S.counters.allow || 0) + 1; (inv.allow ??= []).push({ no: 'AL' + pad(S.counters.allow, 6), amt: x, at: now, reason }); done.push(`發票 ${inv.no} 開立折讓 ${money(x)}`); }
+    left -= x;
+  });
+  c.payments.push({ id: uid(), amount: -amount, method, at: now, by: actor().name, byId: actor().id, refund: true, reason, note: done.join('、') });
+  addLog(c, `退款 ${money(amount)}（${method}）：${done.join('、') || '無發票可沖'}・原因：${reason}`);
+  return done;
+}
+/** 發票開錯（載具、品名）：同期作廢並重開一張同金額的 */
+function reissueInvoice(c, no, carrier) {
+  const old = c.invoices.find(i => i.no === no); if (!old || !canVoidInv(old)) return null;
+  old.voidAt = nowDT(); old.voidReason = '作廢重開';
+  const inv = issueInvoice(c, old.items.map(i => ({ ...i })), old.total, carrier ?? old.carrier);
+  inv.replaces = old.no; old.replacedBy = inv.no;
+  c.payments.filter(p => p.invoiceNo === old.no).forEach(p => { p.invoiceNo = inv.no; });
+  addLog(c, `電子發票 ${old.no} 作廢，重開 ${inv.no}`);
+  return inv;
+}
+
+/** 取消案件會影響的排程、冰櫃、子單與員工（取消前先算給店長看） */
+function cancelImpact(c) {
+  const now = new Date(), items = [], staffIds = new Set();
+  events().filter(e => e.c.id === c.id && parseDT(e.end) > now).forEach(e => {
+    const done = (e.kind === 'pickup' && c.pickup.doneAt) || (e.kind === 'groom' && c.groom.doneAt) || (e.kind === 'ceremony' && c.ceremony.doneAt) || (e.kind === 'aqua' && c.aqua.startedAt);
+    if (done) return;
+    items.push(`${EV_LABEL[e.kind]} ${e.kind === 'pickup' ? e.c.pickup.date + ' ' + PICKUP_SLOTS[e.c.pickup.slot].name : nice(e.start)}${e.res ? '・' + resource(e.res)?.name : ''}${e.staff.length ? '（' + e.staff.map(staffName).join('、') + '）' : ''}`);
+    e.staff.forEach(id => staffIds.add(id));
+  });
+  if (c.freezer?.inAt && !c.freezer.outAt) items.push(`釋放冰櫃 ${pad(c.freezer.slot)} 號`);
+  const subs = c.subOrders.filter(o => o.status !== '已交付');
+  if (subs.length) items.push(`委外子單 ${subs.length} 筆改為已取消${subs.some(o => o.orderedAt) ? '（已下單的請聯絡廠商）' : ''}`);
+  const o = c.owners[c.status]; if (o) staffIds.add(o);
+  const tasks = S.staffMsgs.filter(m => m.caseId === c.id && m.needAck && !m.ackAt && !m.voidAt).length;
+  if (tasks) items.push(`關閉 ${tasks} 則未確認的員工任務`);
+  return { items, staffIds: [...staffIds] };
+}
+function cancelCase(c, { reason, refund = 0, method = '現金', tellOwner = true }) {
+  const im = cancelImpact(c), now = nowDT();
+  if (refund > 0) refundCase(c, refund, method, '案件取消：' + reason);
+  c.cancel = { at: now, by: actor().name, byId: actor().id, reason, from: c.status, refund, released: im.items };
+  c.status = 'cancelled';
+  if (c.freezer?.inAt && !c.freezer.outAt) c.freezer.outAt = now;
+  c.subOrders.forEach(o => { if (o.status !== '已交付') o.status = '已取消'; });
+  S.staffMsgs.forEach(m => { if (m.caseId === c.id && m.needAck && !m.ackAt) m.voidAt = now; });
+  addLog(c, `取消案件（原階段：${stage(c.cancel.from).name}）・原因：${reason}${im.items.length ? '・' + im.items.join('、') : ''}`);
+  if (tellOwner) notify(c, `${c.pet.name}的服務已經取消${refund ? `，退款 ${money(refund)} 將以${method}退回` : ''}。謝謝您曾經信任我們，如有任何需要，歡迎隨時聯繫。`);
+  onCaseCancelled(c, im, reason);
+  return im;
 }
 
 /* ---------- 行事曆事件：所有排程都由案件推導，避免兩份資料不同步 ---------- */
 function events() {
   const ev = [];
   S.cases.forEach(c => {
+    if (c.status === 'cancelled') return;   // 取消的案件不再佔場地、機台與人力
     if (c.pickup?.date && c.pickup.slot) {
       const sl = PICKUP_SLOTS[c.pickup.slot];
       ev.push({ kind: 'pickup', c, start: c.pickup.date + 'T' + sl.start, end: c.pickup.date + 'T' + sl.end, staff: [c.pickup.driverId].filter(Boolean) });
@@ -359,8 +452,19 @@ function newCase(p = {}) {
   }, p);
 }
 function addAddon(c, addonId, qty = 1, online = false) {
-  const line = { lineId: uid(), addonId, qty, online };
+  const ad = addon(addonId);
+  const line = { lineId: uid(), addonId, qty, online, price: ad?.price ?? 0, name: ad?.name, cat: ad?.cat };
   c.addons.push(line); return line;
+}
+
+/** 舊資料補上：方案與加購單價快照、報價紀錄、不儀式的決定日 */
+function ensureCaseState() {
+  S.cases.forEach(c => {
+    if (c.planId && !c.planSnap) { snapPlan(c); c.planSnap.at = c.createdAt; }
+    c.addons.forEach(a => { const ad = addon(a.addonId); a.price ??= ad?.price ?? 0; a.name ??= ad?.name; a.cat ??= ad?.cat; });
+    if (c.quoteConfirmed && !c.quote) c.quote = { ...quoteOf(c), at: c.createdAt };
+    if (c.ceremony?.type === '不儀式' && !c.ceremony.at) c.ceremony.at = c.payments[0]?.at || c.freezer?.outAt || null;
+  });
 }
 
 /* ---------- 示範照片（以畫布產生，避免外部圖片） ---------- */

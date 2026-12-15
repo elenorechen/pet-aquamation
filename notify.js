@@ -30,6 +30,8 @@ const isSoon = (dt, h = 12) => dt && parseDT(dt) - new Date() < h * 36e5;
 
 const staffByRole = role => { const on = S.staff.filter(s => s.role === role && worksOn(s, today())); return on.length ? on : S.staff.filter(s => s.role === role); };
 const managers = () => S.staff.filter(s => s.role === '管理者');
+/** 還等著員工按「收到」（案件取消後，相關任務會關閉） */
+const pendingAck = m => m.needAck && !m.ackAt && !m.voidAt;
 
 /** 通知一位員工。一律進系統收件匣；via='line' 才同時推到員工 LINE 帳號（計費）。
  *  actions：open | ack | inbox | pickupDone | groomDone */
@@ -52,6 +54,12 @@ function onStageEnter(c) {
   const o = c.owners[c.status];
   if (c.status === 'closed') { notifyMany(managers().map(m => m.id), { kind: 'info', title: `${c.pet.name} 已結案`, body: `收款 ${money(paid(c))}${c.share ? `，醫院分潤 ${money(c.share.amount)}` : ''}`, caseId: c.id }); return; }
   staffNotify(o, { kind: 'task', title: `${c.pet.name} 進入「${stage(c.status).name}」`, body: `你是這個階段的負責人。\n下一步：${nextTodo(c) || '—'}\n案件 ${c.no}`, caseId: c.id });
+}
+function onCaseCancelled(c, im, reason) {
+  const body = `原因：${reason}\n${im.items.length ? '已取消：\n' + im.items.map(x => '・' + x).join('\n') : ''}\n原本排給你的工作不用再處理。`;
+  const soon = c.pickup && !c.pickup.doneAt && c.pickup.date <= today();
+  notifyMany(im.staffIds, { urgent: soon, kind: 'info', title: `${c.pet.name} 已取消`, body, caseId: c.id, needAck: false });
+  notifyMany(managers().map(m => m.id).filter(id => id !== actor().id && !im.staffIds.includes(id)), { kind: 'info', title: `${c.pet.name} 已取消（${actor().name}）`, body: body + (c.cancel.refund ? `\n退款 ${money(c.cancel.refund)}` : ''), caseId: c.id, needAck: false });
 }
 function onOwnerChange(c, id) { staffNotify(id, { kind: 'task', title: `${c.pet.name} 改由你負責`, body: `階段：${stage(c.status).name}\n下一步：${nextTodo(c) || '—'}`, caseId: c.id }); }
 function routeText(c) {
@@ -112,9 +120,14 @@ function jobOverdue() {
   const d = today(), before = S.staffMsgs.length;
   const notifyMany = (ids, opt) => [...new Set(ids.filter(Boolean))].forEach(id => staffNotify(id, { ...opt, via: 'app', key: opt.key ? opt.key + ':' + id : undefined }));
   S.cases.forEach(c => {
-    if (c.status === 'closed') return;
-    if (c.freezer?.inAt && !c.freezer.outAt && freezerDays(c) >= FREE_FREEZER_DAYS - 1)
-      notifyMany([...staffByRole('客服'), ...managers()].map(s => s.id), { kind: 'alert', title: `冰存第 ${freezerDays(c)} 天：${c.pet.name}`, body: freezerDays(c) > FREE_FREEZER_DAYS ? `已超過免費期，每日加收 ${FREEZER_FEE}，請聯絡飼主。` : '免費期即將到期，請聯絡飼主約定儀式或水化時間。', caseId: c.id, key: `fz:${c.id}:${d}`, needAck: true });
+    if (isDone(c)) return;
+    if (fzAccruing(c) && freezerBillDays(c) >= FREE_FREEZER_DAYS - 1) {
+      notifyMany([...staffByRole('客服'), ...managers()].map(s => s.id), { kind: 'alert', title: `冰存第 ${freezerDays(c)} 天：${c.pet.name}`, body: freezerBillDays(c) > FREE_FREEZER_DAYS ? `已超過免費期，每日加收 ${FREEZER_FEE}，請聯絡飼主。` : '免費期即將到期，請聯絡飼主約定儀式或水化時間。', caseId: c.id, key: `fz:${c.id}:${d}`, needAck: true });
+      // 飼主也要知道：到期前一天提醒一次、開始計費那天再說一次
+      const left = FREE_FREEZER_DAYS - freezerBillDays(c);
+      const k = left > 0 ? `fzown:${c.id}:soon` : `fzown:${c.id}:fee`;
+      if (!S.sent[k]) { S.sent[k] = nowDT(); notify(c, left > 0 ? `${c.pet.name}在冰櫃安置的免費期剩 ${left} 天（共 ${FREE_FREEZER_DAYS} 天）。約定好告別式或水化日期後就不再加收，方便時請回覆我們，或來電討論。` : `${c.pet.name}的冰櫃安置已超過 ${FREE_FREEZER_DAYS} 天免費期，從今天起每日加收 ${money(FREEZER_FEE)}，約定好告別式或水化日期後就停止計費。`); }
+    }
     if (c.status === 'lead' && daysBetween(c.createdAt, d) >= 2)
       notifyMany([c.owners.lead || staffByRole('客服')[0]?.id], { kind: 'alert', title: `潛客 ${daysBetween(c.createdAt, d)} 天未跟進：${c.pet.name}`, body: `${c.customer.name} ${c.customer.phone}`, caseId: c.id, key: `lead:${c.id}:${d}` });
     if (c.bone?.method === '線上' && c.bone.requestedAt && !c.bone.confirmedAt && (new Date() - parseDT(c.bone.requestedAt)) / 36e5 >= 24)
@@ -136,7 +149,7 @@ function jobOverdue() {
  *  已推過 LINE（或催過）→ 再超過門檻就上報店長 */
 function jobEscalate() {
   const now = new Date(), lim = S.escalateMin * 60000, nudge = {}; let n = 0;
-  S.staffMsgs.filter(m => m.needAck && !m.ackAt && !m.escalatedAt && m.kind !== 'escalate').forEach(m => {
+  S.staffMsgs.filter(m => pendingAck(m) && !m.escalatedAt && m.kind !== 'escalate').forEach(m => {
     if (m.via === 'app' && !m.nudgedAt) { if (now - parseDT(m.at) >= lim) (nudge[m.to] ??= []).push(m); return; }
     if (managers().some(x => x.id === m.to) || now - parseDT(m.nudgedAt || m.at) < lim) return;
     m.escalatedAt = nowDT();
@@ -182,8 +195,8 @@ function staffQuery(sid, text) {
   if (q.includes('明')) { const d = dayOffset(1); title = `明日行程 ${d.slice(5)} ${dowLabel(d)}`; body = `班別：${shiftText(rosterCode(staff(sid), d))}\n` + (worksOn(staff(sid), d) ? scheduleText(sid, d) : '明天休假，好好休息'); }
   else if (q.includes('今')) { const d = today(); title = `今日行程 ${d.slice(5)} ${dowLabel(d)}`; body = `班別：${shiftText(rosterCode(staff(sid), d))}\n` + scheduleText(sid, d); }
   else if (q.includes('待辦') || q.includes('任務')) {
-    const pend = S.staffMsgs.filter(m => m.to === sid && m.needAck && !m.ackAt);
-    const mine = S.cases.filter(c => c.status !== 'closed' && c.owners[c.status] === sid).map(c => `・${c.pet.name}（${stage(c.status).name}）下一步：${nextTodo(c) || '—'}`);
+    const pend = S.staffMsgs.filter(m => m.to === sid && pendingAck(m));
+    const mine = S.cases.filter(c => !isDone(c) && c.owners[c.status] === sid).map(c => `・${c.pet.name}（${stage(c.status).name}）下一步：${nextTodo(c) || '—'}`);
     title = '你的待辦'; body = [pend.length ? `未確認任務 ${pend.length} 則：\n` + pend.map(m => '・' + m.title).join('\n') : '沒有未確認的任務', mine.length ? `你負責的案件：\n${mine.join('\n')}` : ''].filter(Boolean).join('\n\n');
   } else { title = '可以這樣問我'; body = '傳「明天」看明日行程\n傳「今天」看今日行程\n傳「待辦」看還沒確認的任務'; }
   S.staffMsgs.push({ id: uid(), to: sid, at, kind: 'reply', title, body, actions: ['inbox'], via: 'reply', readAt: at });

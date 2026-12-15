@@ -77,12 +77,12 @@ function pCase(id) {
   const si = stageIdx(c.status);
   const steps = STAGES.slice(1);
   const shop = S.addons.filter(a => a.shop);
-  const canShop = c.status !== 'closed';
+  const canShop = !isDone(c);
   const bonePending = c.bone?.method === '線上' && c.bone.requestedAt && !c.bone.confirmedAt;
   return portalShell('track', `
     <div class="pcard">
       <div class="row"><h2 style="margin:0">${esc(c.pet.name)} 的旅程</h2><span class="sp"></span><span class="mono muted">${c.no}</span></div>
-      <div class="p-steps">${steps.map(s => { const i = stageIdx(s.key); return `<div class="${i < si ? 'done' : i === si ? 'cur' : ''}">${s.short}</div>`; }).join('')}</div>
+      ${c.status === 'cancelled' ? '' : `<div class="p-steps">${steps.map(s => { const i = stageIdx(s.key); return `<div class="${i < si ? 'done' : i === si ? 'cur' : ''}">${s.short}</div>`; }).join('')}</div>`}
       <div class="infobox" style="background:#f6efe6;color:#5a4a3a">目前：<b>${stage(c.status).name}</b>${pStatusLine(c)}</div>
     </div>
     ${bonePending ? `<div class="pcard" style="border-color:#c9a27c"><h3>${ico('bone')} 請確認${esc(c.pet.name)}的骨骼</h3><p class="muted">我們已細心清理並排列骨骼，請查看下方照片。確認無誤後，我們將進行磨粉入罐。</p>
@@ -107,6 +107,7 @@ function pStatusLine(c) {
   if (s === 's4') return c.aqua?.doneAt ? '・水化完成，進行骨骼確認與入罐' : c.aqua?.start ? `・預計 ${nice(c.aqua.start)} 進行水化` : '・正在安排水化時段';
   if (s === 's5') return c.ret?.method ? `・返家方式：${c.ret.method}${c.ret.start ? ' ' + nice(c.ret.start) : ''}` : '・正在準備紀念品';
   if (s === 'closed') return '・已平安回家';
+  if (s === 'cancelled') return `・服務已取消${refunded(c) ? `，已退款 ${money(refunded(c))}` : ''}`;
   return '';
 }
 P.boneOk = id => { const c = getCase(id); c.bone.confirmedAt = nowDT(); addLog(c, '飼主於進度頁線上確認骨骼', '飼主'); onOwnerAction(c, '飼主已在線上確認骨骼，可以進行清洗排列與磨粉入罐。'); save(); render(); toast('謝謝您，我們會細心完成後續'); };

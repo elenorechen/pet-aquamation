@@ -322,3 +322,8 @@ details.fixlog{margin:10px 0}
 details.fixlog summary{cursor:pointer;font-size:13px;color:var(--muted)}
 details.fixlog summary .i{width:14px;height:14px;vertical-align:-2px}
 details.fixlog table{margin-top:6px;font-size:13px}
+/* 權限：整區停用 */
+fieldset.plain{border:0;padding:0;margin:0;min-width:0}
+fieldset.plain[disabled] input,fieldset.plain[disabled] select,fieldset.plain[disabled] textarea{background:#f4f4f6;color:var(--muted)}
+.btn[disabled][title]{cursor:not-allowed}
+.pill.cancelled{background:var(--red-soft);color:var(--red)}
