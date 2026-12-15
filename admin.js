@@ -46,6 +46,7 @@ function alerts() {
       if (d > FREE_FREEZER_DAYS) a.push({ lv: 'red', c, t: `冰存第 ${d} 天，已超過免費期，每日加收 ${FREEZER_FEE}` });
       else if (d >= FREE_FREEZER_DAYS - 1) a.push({ lv: 'amber', c, t: `冰存第 ${d} 天，${FREE_FREEZER_DAYS} 日免費期即將到期` });
     }
+    if (unsent(c).length) a.push({ lv: 'amber', c, t: `飼主沒有 LINE，${unsent(c).length} 則通知要改用電話告知` });
     if (quoteChanged(c)) a.push({ lv: 'amber', c, t: c.quoteResentAt ? '已傳新報價，等飼主確認' : '方案或體重變了，需請飼主重新確認報價' });
     if (c.status === 'lead' && daysBetween(c.createdAt, today()) >= 2) a.push({ lv: 'amber', c, t: `潛客已 ${daysBetween(c.createdAt, today())} 天未轉單，建議追蹤` });
     if (c.status === 's3' && !c.ceremony?.type) a.push({ lv: 'blue', c, t: '尚未與飼主約定儀式' });
@@ -217,7 +218,12 @@ function viewCase(id) {
       </div>
     </div>`);
 }
-A.setOwner = (id, v) => { const c = getCase(id); c.owners[c.status] = v; addLog(c, `負責人改為 ${staffName(v)}`); onOwnerChange(c, v); save(); render(); };
+A.setOwner = (id, v) => {
+  const c = getCase(id), old = c.owners[c.status]; if (old === v) return;
+  c.owners[c.status] = v; addLog(c, `負責人改為 ${staffName(v)}${old ? `（原本 ${staffName(old)}）` : ''}`);
+  if (old) onUnassigned(c, old, ['owner:' + c.status], `${stage(c.status).name}負責人`);
+  if (v) onOwnerChange(c, v); save(); render();
+};
 A.advance = id => { const c = getCase(id); if (!checklist(c).every(x => x.ok)) return; advance(c); save(); toast(`已進入：${stage(c.status).name}`); render(); };
 A.delCase = id => { if (!guard('delLead') || !confirm('確定刪除這筆潛客？')) return; S.cases = S.cases.filter(c => c.id !== id); save(); location.hash = '#/board'; };
 A.showLabel = id => {
@@ -378,10 +384,13 @@ A.viewPhoto = (id, pid) => { const c = getCase(id); const p = c.photos.find(x =>
 A.delPhoto = (id, pid) => { const c = getCase(id); c.photos = c.photos.filter(p => p.id !== pid); addLog(c, '刪除一張照片'); save(); closeModal(); render(); };
 
 function noticeCard(c) {
-  return `<div class="card"><h3>${ico('chat')} LINE 通知飼主 <span class="small muted">（飼主帳號）</span></h3>
-    <div class="chat" style="max-height:200px">${c.notices.slice(-6).map(n => `<div class="msg">${esc(n.msg)}<div class="w">${nice(n.at)}</div></div>`).join('') || '<div class="muted small">尚無通知</div>'}</div>
-    <div class="row" style="margin-top:8px"><input id="noticeTxt" placeholder="輸入訊息傳給飼主…" style="flex:1"><button class="btn sec" onclick="A.sendNotice('${c.id}')">傳送</button></div></div>`;
+  const k = Math.max(0, c.notices.length - 6), miss = unsent(c).length;
+  return `<div class="card"><h3>${ico('chat')} 通知飼主 <span class="small muted">（飼主 LINE 帳號）</span></h3>
+    ${!c.customer.line ? `<div class="warnbox">這位飼主沒有 LINE ID，系統訊息送不到。請改用電話或簡訊告知，告知後按「已電話告知」${miss ? `（還有 ${miss} 則）` : ''}；補上 LINE ID 後，之後的通知就會自動送出。</div>` : ''}
+    <div class="chat" style="max-height:220px">${c.notices.slice(-6).map((n, i) => `<div class="msg ${n.noLine ? 'unsent' : ''}">${esc(n.msg)}<div class="w">${nice(n.at)}${n.noLine ? (n.calledAt ? `・已電話告知 ${nice(n.calledAt).slice(5)}（${esc(n.calledBy || '')}）` : ` ・<b>沒送出</b> <button class="btn ghost sm" onclick="A.called('${c.id}',${k + i})">已電話告知</button>`) : ''}</div></div>`).join('') || '<div class="muted small">尚無通知</div>'}</div>
+    <div class="row" style="margin-top:8px"><input id="noticeTxt" placeholder="${c.customer.line ? '輸入訊息傳給飼主…' : '飼主沒有 LINE，記下要電話告知的內容…'}" style="flex:1"><button class="btn sec" onclick="A.sendNotice('${c.id}')">${c.customer.line ? '傳送' : '記錄'}</button></div></div>`;
 }
+A.called = (id, i) => { const c = getCase(id), n = c.notices[i]; n.calledAt = nowDT(); n.calledBy = actor().name; addLog(c, `已電話告知飼主：「${n.msg.length > 30 ? n.msg.slice(0, 30) + '…' : n.msg}」`); save(); render(); };
 A.sendNotice = id => { const v = $('#noticeTxt').value.trim(); if (!v) return; notify(getCase(id), v); save(); render(); };
 
 /* ---------- 各階段操作面板 ---------- */
@@ -445,14 +454,34 @@ A.dispatch = id => {
   const c = getCase(id); const date = $('#puDate').value, slot = $('#puSlot').value, address = $('#puAddr').value.trim();
   const d = dispatchPickup(c, date, slot);
   if (!d) { toast('此時段沒有可派的司機（班表或併車已滿），請換時段'); return; }
+  const old = c.pickup?.driverId, oldOwner = c.owners.s2;
   c.pickup = { date, slot, address, driverId: d.id }; c.owners.s2 = d.id;
+  if (old && old !== d.id) onUnassigned(c, old, ['pickup', 'owner:s2'], '接體', `${date} ${PICKUP_SLOTS[slot].name}`);
+  else if (oldOwner && oldOwner !== d.id) onUnassigned(c, oldOwner, ['owner:s2'], `${stage('s2').name}負責人`);
   const mates = routeMates(c);
   addLog(c, `自動派單：${date} ${PICKUP_SLOTS[slot].name} → ${d.name}${mates.length ? `（與 ${mates.map(m => m.pet.name).join('、')} 併車）` : ''}`);
   notify(c, `已安排 ${date} ${PICKUP_SLOTS[slot].name}前往接${c.pet.name}，司機 ${d.name} 出發前會先來電。`);
   onPickupDispatched(c);
   save(); render();
 };
-A.setDriver = (id, v) => { const c = getCase(id); if (!v) return; const date = $('#puDate').value, slot = $('#puSlot').value; c.pickup = { date, slot, address: $('#puAddr').value.trim(), driverId: v }; c.owners.s2 = v; addLog(c, `手動指派司機 ${staffName(v)}`); onPickupDispatched(c); save(); render(); };
+A.setDriver = (id, v) => {
+  const c = getCase(id); if (!v) return;
+  const date = $('#puDate').value, slot = $('#puSlot').value, sl = PICKUP_SLOTS[slot], st = staff(v), s = `${date}T${sl.start}`, e = `${date}T${sl.end}`;
+  // 手動指派也要檢查班表、撞期與併車上限；有問題要店長確認才派
+  const warn = [];
+  if (!worksAt(st, s, e)) warn.push(`${st.name} ${date} 排「${SHIFTS[rosterCode(st, date)].name}」，${sl.name}不在班`);
+  staffConflicts(v, s, e, c.id, 'pickup', true).forEach(x => warn.push(`${st.name} 同時段已有「${x.c.pet.name}」${EV_LABEL[x.kind]}`));
+  const route = S.cases.filter(x => x.id !== c.id && x.pickup?.date === date && x.pickup.slot === slot && x.pickup.driverId === v).length;
+  if (route >= ROUTE_CAP) warn.push(`${st.name} 這趟已經 ${route} 點，達到併車上限 ${ROUTE_CAP}`);
+  if (warn.length && !confirm(warn.join('\n') + '\n\n仍要指派嗎？')) return render();
+  const old = c.pickup?.driverId, oldOwner = c.owners.s2;
+  c.pickup = { date, slot, address: $('#puAddr').value.trim(), driverId: v }; c.owners.s2 = v;
+  addLog(c, `手動指派司機 ${st.name}${warn.length ? `（已確認：${warn.join('；')}）` : ''}`);
+  if (old && old !== v) onUnassigned(c, old, ['pickup', 'owner:s2'], '接體', `${date} ${sl.name}`);
+  else if (oldOwner && oldOwner !== v) onUnassigned(c, oldOwner, ['owner:s2'], `${stage('s2').name}負責人`);
+  notify(c, `已安排 ${date} ${sl.name}前往接${c.pet.name}，司機 ${st.name} 出發前會先來電。`);
+  onPickupDispatched(c); save(); render();
+};
 A.pickupDone = id => { const c = getCase(id); c.pickup.doneAt = nowDT(); addLog(c, '完成接體'); save(); render(); };
 A.freezerIn = id => {
   const c = getCase(id); const scan = $('#fzScan').value;
@@ -489,9 +518,17 @@ function panelS3(c) {
     ${addonEditor(c)}`;
 }
 A.cerType = (id, t) => {
-  const c = getCase(id);
-  c.ceremony = t === '不儀式' ? { type: t, at: nowDT() } : Object.assign({ checklist: {} }, c.ceremony?.type === '告別式' ? c.ceremony : {}, { type: t });
-  if (t === '不儀式') c.groom = null;
+  const c = getCase(id), cer = c.ceremony, g = c.groom && !c.groom.doneAt ? c.groom : null;
+  if (t === '不儀式' && cer?.type === '告別式') {
+    if (cer.doneAt) { toast('告別式已經完成，不能改成不舉行儀式', 'alert'); return render(); }
+    const parts = [cer.start && `告別式 ${nice(cer.start)}・${resource(cer.hallId)?.name}・${(cer.staffIds || []).map(staffName).join('、')}`, g && `美容 ${nice(g.start)}・${staffName(g.groomerId)}`].filter(Boolean);
+    if (parts.length && !confirm(`改成「不舉行儀式」會取消：\n${parts.join('\n')}\n\n並通知相關人員。確定嗎？`)) return render();
+    if (cer.start) (cer.staffIds || []).forEach(sid => onUnassigned(c, sid, ['ceremony'], '告別式', cer.start));
+    if (g) onUnassigned(c, g.groomerId, ['groom'], '美容', g.start);
+    if (parts.length) addLog(c, `取消：${parts.join('；')}`);
+  }
+  c.ceremony = t === '不儀式' ? { type: t, at: nowDT() } : Object.assign({ checklist: {} }, cer?.type === '告別式' ? cer : {}, { type: t });
+  if (t === '不儀式' && !c.groom?.doneAt) c.groom = null;
   addLog(c, `儀式安排：${t}`); save(); render();
 };
 A.suggestCer = id => {
@@ -511,13 +548,17 @@ A.lockCer = id => {
     staffConflicts(sid, start, end, c.id, 'ceremony').forEach(e => errs.push(`${st.name} 同時段已有「${e.c.pet.name}」${EV_LABEL[e.kind]}`));
   } else { const st = autoStaff('禮儀師', start, end, c.id, 'ceremony'); if (st) sid = st.id; else errs.push('此時段沒有可派的禮儀師'); }
   if (errs.length) { $('#cerMsg').innerHTML = `<div class="errbox">${ico('x')} 撞期，無法鎖定：<br>${errs.map(esc).join('<br>')}</div>`; return; }
+  const prev = { start: c.ceremony.start, staffIds: c.ceremony.staffIds || [], groomer: !c.groom?.doneAt && c.groom?.groomerId, groomAt: c.groom?.start, owner: c.owners.s3 };
   c.ceremony = Object.assign(c.ceremony, { start, hallId, staffIds: [sid] }); c.owners.s3 = sid;
+  prev.staffIds.filter(x => x !== sid).forEach(x => onUnassigned(c, x, ['ceremony', 'owner:s3'], '告別式', prev.start));
+  if (prev.owner && prev.owner !== sid && !prev.staffIds.includes(prev.owner)) onUnassigned(c, prev.owner, ['owner:s3'], `${stage('s3').name}負責人`);
   addLog(c, `鎖定告別式 ${nice(start)}・${resource(hallId).name}・${staffName(sid)}`);
   if (!c.groom?.doneAt) {
     const g = autoGroom(c);
     if (g) { c.groom = g; addLog(c, `自動派工美容 ${nice(g.start)} → ${staffName(g.groomerId)}`, '系統'); }
     else { c.groom = null; toast('找不到可派的美容師，請至班表調整', 'alert'); }
   }
+  if (prev.groomer && prev.groomer !== c.groom?.groomerId) onUnassigned(c, prev.groomer, ['groom'], '美容', prev.groomAt);
   notify(c, `${c.pet.name}的告別式已安排在 ${nice(start)}，地點 ${resource(hallId).name}。`);
   onCeremonyLocked(c);
   save(); render();
@@ -575,7 +616,10 @@ A.lockAqua = id => {
   if (tid) { const st = staff(tid); if (!worksAt(st, start, end)) errs.push(`${st.name} 這個時段不在班（${dowLabel(start)} ${shiftText(rosterCode(st, start.slice(0, 10)))}）`); staffConflicts(tid, start, end, c.id, 'aqua').forEach(e => errs.push(`${st.name} 同時段已有「${e.c.pet.name}」${EV_LABEL[e.kind]}`)); }
   else { const st = autoStaff('水化技師', start, end, c.id, 'aqua'); if (st) tid = st.id; else errs.push('此時段沒有可派的水化技師'); }
   if (errs.length) { $('#aqMsg').innerHTML = `<div class="errbox">${ico('x')} 撞期，無法鎖定：<br>${errs.map(esc).join('<br>')}</div>`; return; }
+  const oldT = c.aqua?.techId, oldO = c.owners.s4;
   c.aqua = { machineId: mid, start, techId: tid }; c.owners.s4 = tid;
+  if (oldT && oldT !== tid) onUnassigned(c, oldT, ['aqua', 'owner:s4'], '水化', start);
+  else if (oldO && oldO !== tid) onUnassigned(c, oldO, ['owner:s4'], `${stage('s4').name}負責人`);
   addLog(c, `鎖定 ${resource(mid).name} ${nice(start)}・技師 ${staffName(tid)}`); onAquaLocked(c); save(); render();
 };
 A.aquaStart = id => {
@@ -608,12 +652,14 @@ function panelS5(c) {
 }
 A.subNext = (id, oid) => { const c = getCase(id); const o = c.subOrders.find(x => x.id === oid); const i = SUB_FLOW.indexOf(o.status); o.status = SUB_FLOW[i + 1]; if (o.status === '委外製作中') o.orderedAt = nowDT(); addLog(c, `委外子單「${o.name}」→ ${o.status}`); if (o.status === '已回件') notify(c, `${c.pet.name}的「${o.name}」已完成製作。`); save(); render(); };
 A.subVendor = (id, oid, v) => { const c = getCase(id); c.subOrders.find(x => x.id === oid).vendor = v; save(); };
-A.retMethod = (id, m) => { const c = getCase(id); c.ret = { method: m }; addLog(c, `返家方式：${m}`); save(); render(); };
+A.retMethod = (id, m) => { const c = getCase(id), old = c.ret?.driverId, at = c.ret?.start; c.ret = { method: m }; addLog(c, `返家方式：${m}`); if (old) onUnassigned(c, old, ['ret'], '返家送回', at); save(); render(); };
 A.retDispatch = id => {
   const c = getCase(id); const start = $('#retStart').value; if (!start) return toast('請選擇送回時間');
   const st = autoStaff('司機', start, fmtDT(addMin(parseDT(start), DUR.ret)), c.id, 'ret');
   if (!st) return toast('此時段沒有可派的司機');
+  const old = c.ret?.driverId;
   c.ret = { method: '司機送回', start, driverId: st.id }; addLog(c, `返家派車 ${nice(start)} → ${st.name}`);
+  if (old && old !== st.id) onUnassigned(c, old, ['ret'], '返家送回', start);
   notify(c, `將於 ${nice(start)} 由 ${st.name} 送${c.pet.name}回家。`); onReturnDispatched(c); save(); render();
 };
 A.sign = id => { const c = getCase(id); c.sign = { at: nowDT(), by: $('#signer').value.trim() || c.customer.name }; addLog(c, `飼主簽收（${c.sign.by}）`); save(); render(); };
@@ -880,6 +926,7 @@ function viewRoster() {
   const pend = S.leaveReqs.filter(r => r.status === 'pending').sort((a, b) => a.date.localeCompare(b.date));
   const hist = S.leaveReqs.filter(r => r.status !== 'pending').slice(-4).reverse();
   const L = lockAttr('roster');
+  const ocPend = Object.entries(S.oncallPending || {}).filter(([k, from]) => k.slice(0, 10) >= d0 && oncallOf(k.slice(0, 10), k.slice(11)) !== from);
   const sb = code => `<span class="sh sh-${code}">${code === '班' ? '固' : code}</span>`;
   const attBadges = a => {
     const sh = SHIFTS[a.code], b = [];
@@ -920,11 +967,13 @@ function viewRoster() {
         <div class="row" style="margin-top:6px;flex-wrap:wrap"><span class="small">每天最低人力</span>${COVER_ROLES.map(r => `<label class="small">${r} <input type="number" ${L} min="0" max="5" value="${S.minCover[r] || 0}" style="width:48px" onchange="S.minCover['${r}']=+this.value;save();render()"></label>`).join('')}</div></div>
     </div>
     <div class="card"><h3>${ico('roster')} ${m.slice(5)} 月班表 <span class="sp"></span><button class="btn sec sm" ${L} onclick="A.autoRoster('${m}')">自動排班（輪休）</button></h3>
+      ${S.rostered[m] ? '' : `<div class="warnbox">這個月還沒排班，下面顯示的是每個人的固定上班日，也還沒有夜間待命。按「自動排班」排出輪休班表（已核准的劃休會保留）。</div>`}
+      ${ocPend.length ? `<div class="warnbox row">夜間待命改了 ${ocPend.length} 天，還沒通知當事人。<span class="sp"></span><button class="btn sm" ${L} onclick="A.oncallNotify()">通知待命異動</button></div>` : ''}
       <div class="row brushes"><span class="small">點選班別，再點格子套用：</span>${BRUSH_CODES.map(c => `<button class="brush ${c === brush ? 'on' : ''}" ${L} onclick="UI.brush='${c}';render()">${sb(c)} ${shiftText(c)}</button>`).join('')}</div>
       <div class="roster-wrap"><table class="roster"><tr><th class="nm">員工</th>${dates.map(d => `<th class="${d === d0 ? 'today' : ''} ${dowMon(d) > 4 ? 'we' : ''}">${+d.slice(8)}<br><span>${WD[parseDate(d).getDay()]}</span></th>`).join('')}<th class="sum">上班</th><th class="sum">休</th></tr>
         ${S.staff.map(st => `<tr><td class="nm">${esc(st.name)}<span class="muted small"> ${st.role}</span></td>${dates.map(d => { const c = rosterCode(st, d); return `<td class="rc sh-${c} ${d === d0 ? 'today' : ''} ${cellBad.has(st.id + '|' + d) ? 'bad' : ''} ${isOncall(st.id, d) ? 'oc' : ''}" onclick="A.paint('${st.id}','${d}')" title="${esc(st.name)} ${d} ${shiftText(c)}${isOncall(st.id, d) ? '＋夜間待命' : ''}">${c === '班' ? '固' : c}</td>`; }).join('')}
           <td class="sum">${dates.filter(d => isWork(rosterCode(st, d))).length}</td><td class="sum">${dates.filter(d => !isWork(rosterCode(st, d))).length}</td></tr>`).join('')}
-        ${S.oncallRoles.map(role => `<tr class="ocrow"><td class="nm small">${ico('moon')} 夜間待命・${role}</td>${dates.map(d => { const id = oncallOf(d, role); return `<td class="occ ${id ? '' : 'short'}" onclick="A.cycleOncall('${d}','${role}')" title="${d} 夜間待命：${id ? esc(staffName(id)) : '未排'}（點一下換人）">${id ? esc(staffName(id).slice(0, 1)) : '—'}</td>`; }).join('')}<td class="sum">${S.staff.filter(s => s.role === role).map(s => `${esc(s.name.slice(0, 1))}${dates.filter(d => oncallOf(d, role) === s.id).length}`).join(' ')}</td><td></td></tr>`).join('')}
+        ${S.oncallRoles.map(role => `<tr class="ocrow"><td class="nm small">${ico('moon')} 夜間待命・${role}</td>${dates.map(d => { const id = oncallOf(d, role); return `<td class="occ ${id ? '' : 'short'}" onclick="A.cycleOncall('${d}','${role}')" title="${d} 夜間待命：${id ? esc(staffName(id)) : '未排'}（點一下換人，改完按「通知待命異動」一次通知）">${id ? esc(staffName(id).slice(0, 1)) : '—'}</td>`; }).join('')}<td class="sum">${S.staff.filter(s => s.role === role).map(s => `${esc(s.name.slice(0, 1))}${dates.filter(d => oncallOf(d, role) === s.id).length}`).join(' ')}</td><td></td></tr>`).join('')}
         ${COVER_ROLES.map(role => `<tr class="cover"><td class="nm small">${role}在班</td>${dates.map(d => { const n = S.staff.filter(s => s.role === role && ['早', '晚', '班'].includes(rosterCode(s, d))).length; return `<td class="${n < (S.minCover[role] || 0) ? 'short' : ''}">${n}</td>`; }).join('')}<td></td><td></td></tr>`).join('')}
       </table></div>
       <p class="small muted" style="margin-bottom:0">自動排班：每人每週休 2 天（1 例假＋1 休息日），休假日每週往後輪一天；已有派工的日子不排休，已核准的劃休優先。夜間待命也會自動排：只排當天有上白天班的人（例假、休假不排），大家輪流、盡量不連兩晚，月底次數平均；點「夜間待命」那一列可以換人。把有派工的日子改成休假時，會自動改派給其他在班的人。</p></div>
@@ -938,6 +987,16 @@ A.paint = (sid, d) => {
   if (!guard('roster')) return;
   const code = UI.brush || '休', st = staff(sid);
   if (rosterCode(st, d) === code) return;
+  if (isWork(code) && isWork(rosterCode(st, d))) {   // 早班↔晚班：時段對不上的派工要改派
+    const bad = unfitJobs(sid, d, code);
+    if (bad.length && !confirm(`${st.name} ${d} 改成「${SHIFTS[code].name}」後，這些工作不在班內：\n${bad.map(e => `${hm(e.start)}–${hm(e.end)} ${EV_LABEL[e.kind]}・${e.c.pet.name}`).join('\n')}\n\n會自動改派給其他在班的人，確定嗎？`)) return;
+    S.roster[sid][d] = code;
+    const r = bad.length ? reassignDay(sid, d, true) : { done: [], fail: [] };
+    if (r.fail.length) notifyMany(managers().map(m => m.id), { kind: 'alert', title: `改派失敗 ${r.fail.length} 件（${st.name} ${d.slice(5)} 改班）`, body: r.fail.join('\n') + '\n請手動調整', needAck: true });
+    save(); render();
+    if (bad.length) toast(`已改派 ${r.done.length} 件${r.fail.length ? `，${r.fail.length} 件找不到人` : ''}`, r.fail.length ? 'alert' : 'check');
+    return;
+  }
   if (!isWork(code)) {
     const jobs = events().filter(e => e.start.startsWith(d) && e.staff.includes(sid) && parseDT(e.start) > new Date()).length;
     if (jobs && !confirm(`${st.name} ${d} 有 ${jobs} 個派工。改成「${SHIFTS[code].name}」會自動改派給其他在班的人，確定嗎？`)) return;
@@ -980,12 +1039,28 @@ A.cycleOncall = (d, role) => {
   const cur = oncallOf(d, role), order = [...elig, null];
   const next = order[(order.indexOf(cur) + 1) % order.length];
   if (next) (S.oncall[d] ??= {})[role] = next; else if (S.oncall[d]) delete S.oncall[d][role];
-  if (next && d >= today()) staffNotify(next, { urgent: d === today(), kind: 'task', title: `排夜間待命：${d.slice(5)} ${dowLabel(d)}`, body: `${role}待命（${ONCALL_HOURS}）`, needAck: true });
+  // 不是每點一下就通知：記下原本的人，改完再一次通知
+  if (d >= today()) { const k = d + '|' + role; S.oncallPending ??= {}; if (!(k in S.oncallPending)) S.oncallPending[k] = cur; if (S.oncallPending[k] === next) delete S.oncallPending[k]; }
   save(); render();
   if (!elig.length) toast(`${d.slice(5)} 沒有上白天班的${role}可以排待命`, 'alert');
 };
+A.oncallNotify = () => {
+  if (!guard('roster')) return;
+  const add = {}, drop = {};
+  Object.entries(S.oncallPending || {}).forEach(([k, from]) => {
+    const d = k.slice(0, 10), role = k.slice(11), to = oncallOf(d, role);
+    if (d < today() || to === from) return;
+    if (to) (add[to] ??= []).push(d); if (from) (drop[from] ??= []).push(d);
+  });
+  const fmt = ds => ds.sort().map(d => `${d.slice(5)} ${dowLabel(d)}`).join('、');
+  Object.entries(add).forEach(([id, ds]) => staffNotify(id, { urgent: ds.includes(today()), kind: 'task', title: `夜間待命異動：新增 ${ds.length} 晚`, body: `${fmt(ds)}\n待命時間 ${ONCALL_HOURS}`, needAck: true }));
+  Object.entries(drop).forEach(([id, ds]) => staffNotify(id, { urgent: ds.includes(today()), kind: 'info', title: `夜間待命異動：取消 ${ds.length} 晚`, body: `${fmt(ds)} 改由其他人待命，你不用待命了`, needAck: false }));
+  S.oncallPending = {}; save(); render();
+  toast(`已通知 ${new Set([...Object.keys(add), ...Object.keys(drop)]).size} 人`, 'check');
+};
 A.oncallRole = (r, on, m) => {
   if (!guard('roster')) return render();
+  if (!confirm(`${on ? '新增' : '取消'}「${r}」夜間待命，會重新排 ${m.slice(5)} 月全部的夜間待命，手動換過的人會被蓋掉。確定嗎？`)) return render();
   S.oncallRoles = on ? [...new Set([...S.oncallRoles, r])] : S.oncallRoles.filter(x => x !== r);
   assignOncall(m); save(); render(); toast(`已重新排 ${m.slice(5)} 月夜間待命`, 'check');
 };

@@ -107,10 +107,13 @@ const permNote = k => `「${PERMS[k].name}」只有${PERMS[k].roles.join('、')}
 const worksOn = (st, x) => x.length > 10 ? worksAt(st, x, x) : isWork(rosterCode(st, x));
 
 function addLog(c, text, by) { c.log.unshift({ at: nowDT(), by: by ?? actor().name, text }); }
+/** 通知飼主（飼主 LINE 帳號）。沒有 LINE 的飼主送不到：標記起來，提醒員工改用電話告知 */
 function notify(c, msg) {
-  c.notices.push({ at: nowDT(), msg });
-  addLog(c, `已透過 LINE 通知飼主：「${msg.length > 40 ? msg.slice(0, 40) + '…' : msg}」`, '系統');
+  const noLine = !c.customer.line, short = msg.length > 40 ? msg.slice(0, 40) + '…' : msg;
+  c.notices.push(noLine ? { at: nowDT(), msg, noLine: true } : { at: nowDT(), msg });
+  addLog(c, noLine ? `飼主沒有 LINE，這則通知沒送出，請改用電話或簡訊告知：「${short}」` : `已透過 LINE 通知飼主：「${short}」`, '系統');
 }
+const unsent = c => c.notices.filter(n => n.noLine && !n.calledAt);
 
 /* ---------- 案件編號＋防錯條碼 ---------- */
 function assignNumber(c, dateStr = today()) {

@@ -326,4 +326,5 @@ details.fixlog table{margin-top:6px;font-size:13px}
 fieldset.plain{border:0;padding:0;margin:0;min-width:0}
 fieldset.plain[disabled] input,fieldset.plain[disabled] select,fieldset.plain[disabled] textarea{background:#f4f4f6;color:var(--muted)}
 .btn[disabled][title]{cursor:not-allowed}
+.chat .msg.unsent{border:1px dashed var(--amber);background:var(--amber-soft)}
 .pill.cancelled{background:var(--red-soft);color:var(--red)}

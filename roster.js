@@ -60,14 +60,33 @@ function ensureRosterState() {
   const fresh = !S.oncall; S.oncall ??= {};
   // 舊資料的「夜」班改成晚班＋夜間待命
   Object.entries(S.roster).forEach(([sid, days]) => Object.entries(days).forEach(([d, c]) => { if (c === '夜') { days[d] = '晚'; const st = staff(sid); if (st) (S.oncall[d] ??= {})[st.role] = sid; } }));
-  const m = monthOf(today());
-  [m, monShift(m, 1)].forEach(mm => {
-    if (!S.staff.some(s => monthDates(mm).some(d => S.roster[s.id]?.[d]))) autoRoster(mm);
-    else if (fresh) assignOncall(mm);
-  });
+  S.rostered ??= {};
+  ensureRosterMonths(fresh);
   if (!S.punches.length) seedPunches();
   if (!S.fixDemo) { seedMissingOut(); S.fixDemo = true; }
   if (!S.leaveReqs.length && !S.leaveSeeded) { seedLeave(); S.leaveSeeded = true; }
+}
+
+/** 這個月和下個月還沒排過就自動排。用 S.rostered 記錄，不再用「有沒有任何一格」判斷
+ *  （以前只要先核准一筆下個月的劃休，那個月就永遠不會自動排） */
+function ensureRosterMonths(fresh = false) {
+  const m = monthOf(today());
+  [m, monShift(m, 1)].forEach(mm => {
+    if (S.rostered[mm]) return;
+    const full = S.staff.filter(s => monthDates(mm).filter(d => S.roster[s.id]?.[d]).length >= 20).length;
+    if (full >= S.staff.length / 2) { S.rostered[mm] = 'migrated'; if (fresh) assignOncall(mm); return; }   // 舊資料：其實已經排過
+    autoRoster(mm);
+  });
+}
+/** 現在是否在值勤（白天班時段內，或夜間待命中）。回傳這段值勤開始的時間；不在班回傳 null */
+function dutySince(sid, now = new Date()) {
+  const st = staff(sid); if (!st) return null;
+  const d = fmtDate(now), t = fmtDT(now), sh = SHIFTS[rosterCode(st, d)], h = now.getHours();
+  if (sh?.work && !sh.oncall && worksAt(st, t, t)) return parseDT(`${d}T${sh.start}`);
+  if (h >= 21 && isOncall(sid, d)) return parseDT(`${d}T21:00`);
+  const y = fmtDate(addDays(now, -1));
+  if (h < 8 && isOncall(sid, y)) return parseDT(`${y}T21:00`);
+  return null;
 }
 
 /* ---------- 自動排班（輪休） ---------- */
@@ -81,6 +100,8 @@ function autoRoster(month) {
   }));
   const leave = {};
   S.leaveReqs.filter(r => r.status === 'approved' && monthOf(r.date) === month).forEach(r => { (leave[r.staffId] ??= {})[r.date] = r.type; });
+  // 第一次排這個月：之前手動標的休假（例如提前請的特休）保留下來
+  if (!S.rostered[month]) S.staff.forEach(s => dates.forEach(d => { const c = S.roster[s.id]?.[d]; if (c && !isWork(c)) (leave[s.id] ??= {})[d] ??= c; }));
   const byRole = {}; S.staff.forEach(s => (byRole[s.role] ??= []).push(s));
   const off = {}; S.staff.forEach(s => { off[s.id] = {}; });
   const weeks = []; dates.forEach(d => { if (!weeks.length || dowMon(d) === 0) weeks.push([]); weeks.at(-1).push(d); });
@@ -131,6 +152,7 @@ function autoRoster(month) {
     });
   }));
   assignOncall(month);
+  S.rostered[month] = nowDT();
 }
 
 /** 自動排夜間待命：只排當天有上白天班的人（例假、休假不排），輪流平均；
@@ -212,37 +234,46 @@ function rosterIssues(month) {
 }
 
 /* ---------- 請假改派：把某人當天的派工重新派給其他有班的人 ---------- */
-function reassignDay(sid, date) {
+/** onlyUnfit：只改派「改班後時段對不上」的工作（例如早班改晚班），其餘保留 */
+function reassignDay(sid, date, onlyUnfit = false) {
   const done = [], fail = [];
-  const who = () => staff(sid).name;
+  const st = staff(sid), who = () => st.name, why = onlyUnfit ? '改班' : '請假';
+  const keep = (s, e) => onlyUnfit && worksAt(st, s, e);
+  const gone = (c, jobs, what, when) => onUnassigned(c, sid, jobs, what, when, true);
   S.cases.filter(c => !isDone(c)).forEach(c => {
     const p = c.pickup;
-    if (p?.driverId === sid && p.date === date && !p.doneAt) {
+    if (p?.driverId === sid && p.date === date && !p.doneAt && !keep(`${date}T${PICKUP_SLOTS[p.slot].start}`, `${date}T${PICKUP_SLOTS[p.slot].end}`)) {
       const d = dispatchPickup(c, date, p.slot);
-      if (d) { p.driverId = d.id; addLog(c, `${who()} 請假，接體改派 ${d.name}`, '系統'); onPickupDispatched(c); done.push(`接體・${c.pet.name} → ${d.name}`); } else fail.push(`接體・${c.pet.name}`);
+      if (d) { p.driverId = d.id; if (c.owners.s2 === sid) c.owners.s2 = d.id; addLog(c, `${who()} ${why}，接體改派 ${d.name}`, '系統'); gone(c, ['pickup', 'owner:s2'], '接體', `${date} ${PICKUP_SLOTS[p.slot].name}`); onPickupDispatched(c); done.push(`接體・${c.pet.name} → ${d.name}`); } else fail.push(`接體・${c.pet.name}`);
     }
     const cer = c.ceremony;
-    if (cer?.start?.startsWith(date) && !cer.doneAt && cer.staffIds?.includes(sid)) {
+    if (cer?.start?.startsWith(date) && !cer.doneAt && cer.staffIds?.includes(sid) && !keep(cer.start, fmtDT(addMin(parseDT(cer.start), DUR.ceremony)))) {
       const d = autoStaff('禮儀師', cer.start, fmtDT(addMin(parseDT(cer.start), DUR.ceremony)), c.id, 'ceremony');
-      if (d) { cer.staffIds = cer.staffIds.map(x => x === sid ? d.id : x); addLog(c, `${who()} 請假，告別式改派 ${d.name}`, '系統'); onCeremonyLocked(c); done.push(`告別式・${c.pet.name} → ${d.name}`); } else fail.push(`告別式・${c.pet.name}`);
+      if (d) { cer.staffIds = cer.staffIds.map(x => x === sid ? d.id : x); addLog(c, `${who()} ${why}，告別式改派 ${d.name}`, '系統'); gone(c, ['ceremony'], '告別式', cer.start); onCeremonyLocked(c); done.push(`告別式・${c.pet.name} → ${d.name}`); } else fail.push(`告別式・${c.pet.name}`);
     }
-    if (c.groom?.groomerId === sid && c.groom.start.startsWith(date) && !c.groom.doneAt) {
-      const g = autoGroom(c);
-      if (g) { c.groom = g; addLog(c, `${who()} 請假，美容改派 ${staffName(g.groomerId)} ${nice(g.start)}`, '系統'); done.push(`美容・${c.pet.name} → ${staffName(g.groomerId)}`); } else fail.push(`美容・${c.pet.name}`);
+    if (c.groom?.groomerId === sid && c.groom.start.startsWith(date) && !c.groom.doneAt && !keep(c.groom.start, fmtDT(addMin(parseDT(c.groom.start), DUR.groom)))) {
+      const old = c.groom.start, g = autoGroom(c);
+      if (g) { c.groom = g; addLog(c, `${who()} ${why}，美容改派 ${staffName(g.groomerId)} ${nice(g.start)}`, '系統'); gone(c, ['groom'], '美容', old); done.push(`美容・${c.pet.name} → ${staffName(g.groomerId)}`); } else fail.push(`美容・${c.pet.name}`);
     }
     const a = c.aqua;
-    if (a?.techId === sid && a.start?.startsWith(date) && !a.startedAt) {
+    if (a?.techId === sid && a.start?.startsWith(date) && !a.startedAt && !keep(a.start, fmtDT(addMin(parseDT(a.start), DUR.aqua)))) {
       const d = autoStaff('水化技師', a.start, fmtDT(addMin(parseDT(a.start), DUR.aqua)), c.id, 'aqua');
-      if (d) { a.techId = d.id; addLog(c, `${who()} 請假，水化改派 ${d.name}`, '系統'); onAquaLocked(c); done.push(`水化・${c.pet.name} → ${d.name}`); } else fail.push(`水化・${c.pet.name}`);
+      if (d) { a.techId = d.id; if (c.owners.s4 === sid) c.owners.s4 = d.id; addLog(c, `${who()} ${why}，水化改派 ${d.name}`, '系統'); gone(c, ['aqua', 'owner:s4'], '水化', a.start); onAquaLocked(c); done.push(`水化・${c.pet.name} → ${d.name}`); } else fail.push(`水化・${c.pet.name}`);
     }
     const r = c.ret;
-    if (r?.driverId === sid && r.start?.startsWith(date) && !c.sign?.at) {
+    if (r?.driverId === sid && r.start?.startsWith(date) && !c.sign?.at && !keep(r.start, fmtDT(addMin(parseDT(r.start), DUR.ret)))) {
       const d = autoStaff('司機', r.start, fmtDT(addMin(parseDT(r.start), DUR.ret)), c.id, 'ret');
-      if (d) { r.driverId = d.id; addLog(c, `${who()} 請假，返家改派 ${d.name}`, '系統'); onReturnDispatched(c); done.push(`返家・${c.pet.name} → ${d.name}`); } else fail.push(`返家・${c.pet.name}`);
+      if (d) { r.driverId = d.id; addLog(c, `${who()} ${why}，返家改派 ${d.name}`, '系統'); gone(c, ['ret'], '返家送回', r.start); onReturnDispatched(c); done.push(`返家・${c.pet.name} → ${d.name}`); } else fail.push(`返家・${c.pet.name}`);
     }
-    Object.entries(c.owners || {}).forEach(([k, v]) => { if (v === sid && k === c.status && date === today()) { const o = defaultOwner(c, k); if (o && o !== sid) { c.owners[k] = o; onOwnerChange(c, o); } } });
+    if (!onlyUnfit) Object.entries(c.owners || {}).forEach(([k, v]) => { if (v === sid && k === c.status && date === today()) { const o = defaultOwner(c, k); if (o && o !== sid) { c.owners[k] = o; gone(c, ['owner:' + k], `${stage(k).name}負責人`); onOwnerChange(c, o); } } });
   });
   return { done, fail };
+}
+/** 某人某天、還沒開始、改成 code 這個班別後時段對不上的工作 */
+function unfitJobs(sid, date, code) {
+  const st = staff(sid), sh = SHIFTS[code];
+  return events().filter(e => e.start.startsWith(date) && e.staff.includes(sid) && parseDT(e.start) > new Date())
+    .filter(e => !sh.work || e.start.slice(11, 16) < sh.start || e.end.slice(11, 16) > sh.end || e.end.slice(0, 10) !== date);
 }
 function setLeave(sid, date, code) {
   (S.roster[sid] ??= {})[date] = code;
@@ -360,10 +391,15 @@ function jobAttendance() {
     const a = attendanceOf(st.id, d);
     if (!a.flags.includes('未打卡')) return;
     const jobs = events().filter(e => e.start.startsWith(d) && e.staff.includes(st.id) && parseDT(e.start) > new Date()).length;
-    miss.push(`${st.name}（${shiftText(a.code)}${jobs ? `，今天還有 ${jobs} 個派工` : ''}）`);
+    miss.push({ id: st.id, t: `${st.name}（${shiftText(a.code)}${jobs ? `，今天還有 ${jobs} 個派工` : ''}）` });
     if (staffNotify(st.id, { kind: 'alert', title: '你還沒打上班卡', body: `今日班別：${shiftText(a.code)}\n已到班請按選單的「上班打卡」；如果今天請假，請告訴店長`, key: `att:${d}:${st.id}`, actions: [], needAck: false, via: 'line' })) n++;
   });
-  if (miss.length) managers().forEach(mg => { if (staffNotify(mg.id, { kind: 'alert', title: `上班未打卡 ${miss.length} 人`, body: miss.join('\n') + '\n可在「排班與出勤」補登打卡，或標記請假並自動改派', key: `attm:${d}:${miss.length}:${mg.id}`, actions: ['roster'], needAck: false, via: 'line' })) n++; });
+  // 店長：只在有「新的」未打卡的人時才推（早班一則、晚班一則），人數變動不重推
+  const told = (S.sent[`attm:${d}`] || '').split(',').filter(Boolean), fresh = miss.filter(x => !told.includes(x.id));
+  if (fresh.length) {
+    S.sent[`attm:${d}`] = [...told, ...fresh.map(x => x.id)].join(',');
+    managers().forEach(mg => { if (staffNotify(mg.id, { kind: 'alert', title: `上班未打卡 ${fresh.length} 人${told.length ? `（今天累計 ${told.length + fresh.length} 人）` : ''}`, body: fresh.map(x => x.t).join('\n') + '\n可在「排班與出勤」補登打卡，或標記請假並自動改派', actions: ['roster'], needAck: false, via: 'line' })) n++; });
+  }
   return n;
 }
 
