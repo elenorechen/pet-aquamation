@@ -52,7 +52,7 @@ const notifyMany = (ids, opt) => [...new Set(ids.filter(Boolean))].forEach(id =>
 /** 關掉某人在某案件上還沒按「收到」的任務（job：pickup／ceremony／groom／aqua／ret／owner:s2…） */
 function voidTasks(caseId, sid, jobs) {
   let n = 0;
-  S.staffMsgs.forEach(m => { if (m.caseId === caseId && m.to === sid && jobs.includes(m.job) && pendingAck(m)) { m.voidAt = nowDT(); n++; } });
+  S.staffMsgs.forEach(m => { if (m.caseId === caseId && (sid == null || m.to === sid) && jobs.includes(m.job) && pendingAck(m)) { m.voidAt = nowDT(); n++; } });
   return n;
 }
 /** 工作改派給別人或取消：通知原本的人，並關掉他的舊任務。quiet＝只進系統收件匣 */
@@ -144,7 +144,7 @@ function jobOverdue() {
     }
     if (c.status === 'lead' && daysBetween(c.createdAt, d) >= 2)
       notifyMany([c.owners.lead || staffByRole('客服')[0]?.id], { kind: 'alert', title: `潛客 ${daysBetween(c.createdAt, d)} 天未跟進：${c.pet.name}`, body: `${c.customer.name} ${c.customer.phone}`, caseId: c.id, key: `lead:${c.id}:${d}` });
-    if (c.bone?.method === '線上' && c.bone.requestedAt && !c.bone.confirmedAt && (new Date() - parseDT(c.bone.requestedAt)) / 36e5 >= 24)
+    if (c.bone?.method === '線上' && c.bone.requestedAt && !c.bone.confirmedAt && !(c.bone.question && !c.bone.question.resolvedAt) && (new Date() - parseDT(c.bone.requestedAt)) / 36e5 >= 24)
       notifyMany(staffByRole('客服').map(s => s.id), { kind: 'alert', title: `飼主超過 24 小時未確認骨骼：${c.pet.name}`, body: `請致電 ${c.customer.name} ${c.customer.phone}`, caseId: c.id, key: `bone:${c.id}:${d}`, needAck: true });
     if (c.status === 's3' && c.ceremony?.type === '告別式' && c.ceremony.start && !c.ceremony.doneAt && (parseDT(c.ceremony.start) - new Date()) / 36e5 < 36 && !Object.keys(CHECK_ITEMS).every(k => c.ceremony.checklist?.[k]))
       notifyMany(c.ceremony.staffIds, { kind: 'alert', title: `告別式備品未檢核：${c.pet.name}`, body: `${nice(c.ceremony.start)}\n未完成：${Object.entries(CHECK_ITEMS).filter(([k]) => !c.ceremony.checklist?.[k]).map(([, v]) => v).join('、')}`, caseId: c.id, key: `chk:${c.id}:${d}` });

@@ -55,7 +55,7 @@ function alerts() {
       if (h < 36 && !Object.keys(CHECK_ITEMS).every(k => c.ceremony.checklist?.[k])) a.push({ lv: 'amber', c, t: `告別式 ${nice(c.ceremony.start)}，點燈照／投影片／備品尚未檢核完成` });
       if (h < 36 && due(c) > 0) a.push({ lv: 'blue', c, t: `告別式當天需收費 ${money(due(c))}` });
     }
-    if (c.bone?.method === '線上' && c.bone.requestedAt && !c.bone.confirmedAt) a.push({ lv: 'blue', c, t: '等待飼主線上確認骨骼' });
+    if (c.bone?.method === '線上' && c.bone.requestedAt && !c.bone.confirmedAt) a.push(c.bone.question && !c.bone.question.resolvedAt ? { lv: 'red', c, t: '飼主對骨骼照片有疑問，請盡快聯繫說明' } : { lv: 'blue', c, t: '等待飼主線上確認骨骼' });
     c.subOrders.forEach(o => { if (o.status !== '已交付' && o.orderedAt && daysBetween(o.orderedAt, today()) >= 5) a.push({ lv: 'amber', c, t: `委外子單「${o.name}」（${o.vendor}）已 ${daysBetween(o.orderedAt, today())} 天未交付` }); });
     if (c.status === 's2' && c.pickup?.date === today() && !c.pickup.doneAt) a.push({ lv: 'blue', c, t: `今日${PICKUP_SLOTS[c.pickup.slot].name}待接體（${staffName(c.pickup.driverId)}）` });
   });
@@ -592,7 +592,12 @@ function panelS4(c) {
       : !a.doneAt ? '<div class="muted small">水化完成後進行</div>'
       : `<div class="row"><label><input type="radio" name="bm" ${b.method === '現場' ? 'checked' : ''} onchange="A.boneMethod('${c.id}','現場')"> 飼主到場撿骨</label><label><input type="radio" name="bm" ${b.method === '線上' ? 'checked' : ''} onchange="A.boneMethod('${c.id}','線上')"> 線上確認（傳骨骼照片）</label></div>
         ${b.method === '現場' ? `<div class="row end"><button class="btn" onclick="A.boneConfirm('${c.id}')">${ico('check')} 飼主現場確認完成</button></div>` : ''}
-        ${b.method === '線上' ? (b.requestedAt ? `<div class="infobox">已於 ${nice(b.requestedAt)} 傳送確認連結，等待飼主在進度頁按下確認。</div><div class="row end"><button class="btn sec sm" onclick="A.boneConfirm('${c.id}')">飼主以電話確認（代為登記）</button></div>` : `<div class="row end"><button class="btn" ${c.photos.length ? '' : 'disabled'} onclick="A.boneRequest('${c.id}')">傳送骨骼照片請飼主確認</button></div><div class="small muted">請先於下方上傳骨骼排列照片</div>`) : ''}`}
+        ${b.method === '線上' ? (b.requestedAt ? `<div class="infobox">已於 ${nice(b.requestedAt)} 傳送 ${bonePhotos(c).length} 張骨骼照片，等待飼主在進度頁按下確認。</div>
+          ${b.question && !b.question.resolvedAt ? `<div class="warnbox">${ico('alert')} 飼主有疑問（${nice(b.question.at)}）：「${esc(b.question.text)}」<br>請致電 ${esc(c.customer.name)} ${esc(c.customer.phone)} 說明；需要的話補拍照片後再傳一次。</div>
+            <div class="row end"><button class="btn sec sm" onclick="A.boneRequest('${c.id}')">補拍後重新傳送</button><button class="btn sec sm" onclick="A.boneQDone('${c.id}')">已向飼主說明</button></div>` : ''}
+          ${b.question?.resolvedAt ? `<div class="small muted">飼主曾提出疑問：「${esc(b.question.text)}」，${esc(b.question.by || '')}・${nice(b.question.resolvedAt)}</div>` : ''}
+          <div class="row end"><button class="btn sec sm" onclick="A.boneConfirm('${c.id}')">飼主以電話確認（代為登記）</button></div>`
+          : `<div class="row end"><button class="btn" ${bonePhotos(c).length ? '' : 'disabled title="請先上傳骨骼排列照片"'} onclick="A.boneRequest('${c.id}')">傳送骨骼照片請飼主確認</button></div>${bonePhotos(c).length ? `<div class="small muted">會傳送水化完成後上傳的 ${bonePhotos(c).length} 張照片</div>` : '<div class="small muted">請先於下方上傳骨骼排列照片（只有水化完成後上傳的照片會給飼主看）</div>'}`) : ''}`}
     </div>
     <div class="sub"><h4>④ 清洗排列 → 骨灰磨粉入罐</h4>
       <div class="row">
@@ -630,8 +635,20 @@ A.aquaStart = id => {
 };
 A.aquaDone = id => { const c = getCase(id); c.aqua.doneAt = nowDT(); addLog(c, '水化作業完成'); save(); render(); };
 A.boneMethod = (id, m) => { const c = getCase(id); c.bone = { method: m }; save(); render(); };
-A.boneRequest = id => { const c = getCase(id); c.bone.requestedAt = nowDT(); notify(c, `${c.pet.name}的骨骼已清理排列，請至進度頁查看照片並按下「確認」。`); save(); render(); };
-A.boneConfirm = id => { const c = getCase(id); c.bone.confirmedAt = nowDT(); addLog(c, `骨骼確認完成（${c.bone.method}）`); save(); render(); };
+A.boneRequest = id => {
+  const c = getCase(id), again = !!c.bone.requestedAt;
+  if (!bonePhotos(c).length) return toast('請先上傳骨骼排列照片');
+  c.bone.requestedAt = nowDT(); boneQClose(c, '已補拍照片重新傳送');
+  notify(c, again ? `已補上${c.pet.name}的骨骼照片，請至進度頁查看，確認無誤後按下「確認」。` : `${c.pet.name}的骨骼已清理排列，請至進度頁查看照片並按下「確認」。`);
+  addLog(c, again ? '重新傳送骨骼照片給飼主確認' : '傳送骨骼照片請飼主確認'); save(); render();
+};
+A.boneConfirm = id => { const c = getCase(id); c.bone.confirmedAt = nowDT(); boneQClose(c, '已電話說明'); addLog(c, `骨骼確認完成（${c.bone.method}）`); save(); render(); };
+function boneQClose(c, how) {
+  const q = c.bone?.question; if (!q || q.resolvedAt) return;
+  q.resolvedAt = nowDT(); q.by = `${actor().name}${how}`;
+  voidTasks(c.id, null, ['boneq']);
+}
+A.boneQDone = id => { const c = getCase(id); boneQClose(c, '已向飼主說明'); addLog(c, '已向飼主說明骨骼照片的疑問'); save(); render(); toast('已記錄，等飼主在進度頁確認'); };
 A.proc = (id, k, v) => { const c = getCase(id); c.processing[k] = v; if (!v) { if (k === 'wash') c.processing.grind = c.processing.urn = false; if (k === 'grind') c.processing.urn = false; } addLog(c, `${v ? '完成' : '取消'}：${{ wash: '清洗排列', grind: '骨灰磨粉', urn: '入罐' }[k]}`); save(); render(); };
 
 function panelS5(c) {
@@ -740,14 +757,15 @@ function viewCatalog() {
       ${S.plans.map((p, i) => `<tr><td><input value="${esc(p.name)}" onchange="A.cat('plans',${i},'name',this.value)"></td><td><input value="${esc(p.desc)}" style="width:100%" onchange="A.cat('plans',${i},'desc',this.value)"></td>
         ${['base', 'baseKg', 'perKg'].map(k => `<td class="num"><input type="number" value="${p[k]}" style="width:90px" onchange="A.cat('plans',${i},'${k}',+this.value)"></td>`).join('')}</tr>`).join('')}</table></div>
     <div class="card"><h3>加購品 <span class="sp"></span><button class="btn sec sm" onclick="A.addAddonItem()">＋ 新增品項</button></h3>
-      <table><tr><th>圖示</th><th>名稱</th><th>分類</th><th class="num">價格</th><th>委外</th><th>廠商</th><th>上架官網商城</th></tr>
+      <table><tr><th>圖示</th><th>名稱</th><th>分類</th><th class="num">價格</th><th>委外</th><th>廠商</th><th>上架官網商城</th><th>商城開放到</th></tr>
       ${S.addons.map((a, i) => `<tr><td class="nowrap">${ico(a.icon)} <select onchange="A.cat('addons',${i},'icon',this.value)">${Object.entries(ADDON_ICONS).map(([k, l]) => opt(k, l, a.icon)).join('')}</select></td><td><input value="${esc(a.name)}" onchange="A.cat('addons',${i},'name',this.value)"></td>
         <td><select onchange="A.cat('addons',${i},'cat',this.value)">${ADDON_CATS.map(c => opt(c, c, a.cat)).join('')}</select></td>
         <td class="num"><input type="number" value="${a.price}" style="width:90px" onchange="A.cat('addons',${i},'price',+this.value)"></td>
         <td><input type="checkbox" ${a.outsourced ? 'checked' : ''} onchange="A.cat('addons',${i},'outsourced',this.checked)"></td>
         <td><input value="${esc(a.vendor || '')}" style="width:100px" onchange="A.cat('addons',${i},'vendor',this.value)"></td>
-        <td><input type="checkbox" ${a.shop ? 'checked' : ''} onchange="A.cat('addons',${i},'shop',this.checked)"></td></tr>`).join('')}</table>
-      <p class="small muted">「紀念品＋委外」會在進入第 5 階段時自動開立子單追蹤；「紙紮代燒」為外購代燒費，與服務一起開立發票。</p></div></fieldset>`);
+        <td><input type="checkbox" ${a.shop ? 'checked' : ''} onchange="A.cat('addons',${i},'shop',this.checked)"></td>
+        <td>${a.shop ? `<select onchange="A.cat('addons',${i},'when',this.value)">${Object.entries(SHOP_WHEN).map(([k, l]) => opt(k, l, shopWhen(a))).join('')}</select>` : '<span class="muted small">—</span>'}</td></tr>`).join('')}</table>
+      <p class="small muted">飼主在商城只看得到「現在還來得及」的品項：紙紮與紀念品（腳印、毛髮）要在水化開始 2 小時前，儀式品項要在告別式 3 小時前。<br>「紀念品＋委外」會在進入第 5 階段時自動開立子單追蹤；「紙紮代燒」為外購代燒費，與服務一起開立發票。</p></div></fieldset>`);
 }
 A.cat = (list, i, k, v) => { if (!guard('price')) return render(); S[list][i][k] = v; save(); render(); };
 A.addAddonItem = () => { if (!guard('price')) return; S.addons.push({ id: 'a' + uid(), name: '新品項', cat: '紀念品', price: 0, outsourced: false, shop: false, icon: 'gift' }); save(); render(); };

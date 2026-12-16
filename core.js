@@ -35,19 +35,21 @@ function closeModal() { $('#modal').classList.add('hidden'); }
 
 /* ---------- 流程定義（對應架構圖五大階段） ---------- */
 const STAGES = [
-  { key: 'lead', name: '潛客名單', short: '潛客', role: '客服', c: 'var(--lead)' },
-  { key: 's1', name: '1. 諮詢與建檔', short: '諮詢建檔', role: '客服', c: 'var(--s1)' },
-  { key: 's2', name: '2. 接體與冰存', short: '接體冰存', role: '司機', c: 'var(--s2)' },
-  { key: 's3', name: '3. 美容、儀式與收費', short: '美容儀式收費', role: '禮儀師', c: 'var(--s3)' },
-  { key: 's4', name: '4. 水化與撿骨', short: '水化撿骨', role: '水化技師', c: 'var(--s4)' },
-  { key: 's5', name: '5. 精工、返家與結案', short: '精工返家', role: '精工', c: 'var(--s5)' },
-  { key: 'closed', name: '已結案', short: '結案', role: null, c: 'var(--closed)' },
+  { key: 'lead', name: '潛客名單', short: '潛客', role: '客服', c: 'var(--lead)', owner: '諮詢中', ownerShort: '諮詢' },
+  { key: 's1', name: '1. 諮詢與建檔', short: '諮詢建檔', role: '客服', c: 'var(--s1)', owner: '確認服務內容', ownerShort: '確認服務' },
+  { key: 's2', name: '2. 接體與冰存', short: '接體冰存', role: '司機', c: 'var(--s2)', owner: '接寶貝回來、安置', ownerShort: '接回安置' },
+  { key: 's3', name: '3. 美容、儀式與收費', short: '美容儀式收費', role: '禮儀師', c: 'var(--s3)', owner: '美容淨身與告別', ownerShort: '美容告別' },
+  { key: 's4', name: '4. 水化與撿骨', short: '水化撿骨', role: '水化技師', c: 'var(--s4)', owner: '水化與骨骼整理', ownerShort: '水化' },
+  { key: 's5', name: '5. 精工、返家與結案', short: '精工返家', role: '精工', c: 'var(--s5)', owner: '製作紀念品、陪牠回家', ownerShort: '回家' },
+  { key: 'closed', name: '已結案', short: '結案', role: null, c: 'var(--closed)', owner: '已平安回家', ownerShort: '完成' },
 ];
 const ORDER = STAGES.map(s => s.key);
 const CANCELLED = { key: 'cancelled', name: '已取消', short: '已取消', role: null, c: 'var(--closed)' };
 const stage = k => STAGES.find(s => s.key === k) || (k === 'cancelled' ? CANCELLED : undefined);
 /** 已結案或已取消：不再派工、催辦、計費 */
 const isDone = c => c.status === 'closed' || c.status === 'cancelled';
+/** 給飼主看的階段名稱：不出現「收費」「撿骨」這類內部用語 */
+const ownerStage = k => { const s = stage(k); return s?.owner || s?.name || ''; };
 const stageIdx = k => ORDER.indexOf(k);
 
 const PICKUP_SLOTS = {
@@ -61,6 +63,29 @@ const FREEZER_FEE = 200;        // 超過後每日費用
 const DUR = { ceremony: 90, groom: 60, aqua: 240, ret: 60 }; // 分鐘
 const CHECK_ITEMS = { photo: '點燈照', slides: '追思投影片', props: '祝福備品' };
 const ADDON_CATS = ['骨灰罐', '紀念品', '儀式', '紙紮代燒'];
+/** 祝福商城可以訂到什麼時候：紙紮要在水化前代燒、腳印與毛髮要在水化前取，鮮花要在告別式前布置 */
+const SHOP_WHEN = { body: '水化開始前', ceremony: '告別式前', open: '結案前都可以' };
+const shopWhen = a => a.when || (a.cat === '紙紮代燒' || a.cat === '紀念品' ? 'body' : a.cat === '儀式' ? 'ceremony' : 'open');
+/** 現在不能在商城訂購的原因；可以訂購時回傳空字串 */
+function shopBlock(c, a) {
+  if (isDone(c)) return '服務已結束';
+  const now = new Date(), w = shopWhen(a);
+  if (w === 'body') {
+    if (c.aqua?.doneAt || stageIdx(c.status) > stageIdx('s4')) return '水化已完成';
+    if (c.aqua?.startedAt) return '水化已開始';
+    if (c.aqua?.start && parseDT(c.aqua.start) - now < 2 * 36e5) return '水化即將開始，來不及準備';
+  }
+  if (w === 'ceremony') {
+    const cer = c.ceremony;
+    if (cer?.type === '不儀式') return '這次沒有舉行告別式';
+    if (cer?.doneAt) return '告別式已結束';
+    if (!cer?.start) return '告別式時間確定後就可以訂購';
+    if (parseDT(cer.start) - now < 3 * 36e5) return '告別式快開始了，來不及準備';
+  }
+  return '';
+}
+/** 骨骼確認要給飼主看的照片：水化完成之後拍的 */
+const bonePhotos = c => c.aqua?.doneAt ? c.photos.filter(p => p.at >= c.aqua.doneAt) : [];
 const SOURCES = ['LINE', 'AI客服', '電話', '官網', '醫院轉介'];
 const RET_METHODS = ['司機送回', '自取', '宅配'];
 const PAY_METHODS = ['現金', '刷卡', '轉帳', 'LINE Pay'];
@@ -375,6 +400,7 @@ function checklist(c) {
     case 's1': return [
       { ok: !!(c.customer.name && c.customer.phone), t: '飼主姓名與電話' },
       { ok: !!(c.pet.name && +c.pet.weight > 0), t: '寵物名字與體重' },
+      { ok: !!c.pet.passed, t: '已填離世日（官網先諮詢的案件會是空白）' },
       { ok: !!c.planId, t: '已選方案並產生報價' },
       { ok: !!c.quoteConfirmed, t: '飼主已確認報價' }];
     case 's2': return [
@@ -451,7 +477,7 @@ function newCase(p = {}) {
     owners: {}, pickup: null, freezer: null, ceremony: null, groom: null,
     aqua: null, bone: null, processing: { wash: false, grind: false, urn: false },
     subOrders: [], ret: null, sign: null, share: null, closedAt: null,
-    payments: [], invoices: [], photos: [], log: [], notices: [], memorial: { messages: [] },
+    payments: [], invoices: [], photos: [], log: [], notices: [], memorial: { messages: [], review: false, cover: null },
   }, p);
 }
 function addAddon(c, addonId, qty = 1, online = false) {
@@ -467,7 +493,10 @@ function ensureCaseState() {
     c.addons.forEach(a => { const ad = addon(a.addonId); a.price ??= ad?.price ?? 0; a.name ??= ad?.name; a.cat ??= ad?.cat; });
     if (c.quoteConfirmed && !c.quote) c.quote = { ...quoteOf(c), at: c.createdAt };
     if (c.ceremony?.type === '不儀式' && !c.ceremony.at) c.ceremony.at = c.payments[0]?.at || c.freezer?.outAt || null;
+    c.memorial.messages.forEach(m => { m.id ??= uid(); });
   });
+  // 點燈祈福不限告別式，結案前都可以點
+  S.addons.forEach(a => { if (a.id === 'a7' && !a.when) a.when = 'open'; });
 }
 
 /* ---------- 示範照片（以畫布產生，避免外部圖片） ---------- */
@@ -622,7 +651,7 @@ function seed() {
     payAll(c, method, T(off - 3, '08:30'));
     const h = hospital(hp); if (h) { const base = planPrice(c); c.share = { hospitalId: h.id, rate: h.share, base, amount: Math.round(base * h.share / 100) }; }
     c.closedAt = T(off, '11:00');
-    c.memorial.messages.push({ name: '家人', text: `${name}，謝謝你陪我們走過這些年。`, at: T(off, '20:00') });
+    c.memorial.messages.push({ name: '家人', text: `${name}，謝謝你陪我們走過這些年。`, at: T(off, '20:00'), id: uid() });
   });
 
   S.cases.forEach(c => { if (!c.log.length) c.log.push({ at: c.createdAt, by: '系統', text: '示範資料建立' }); });

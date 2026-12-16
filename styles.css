@@ -328,3 +328,14 @@ fieldset.plain[disabled] input,fieldset.plain[disabled] select,fieldset.plain[di
 .btn[disabled][title]{cursor:not-allowed}
 .chat .msg.unsent{border:1px dashed var(--amber);background:var(--amber-soft)}
 .pill.cancelled{background:var(--red-soft);color:var(--red)}
+/* 飼主前台：表單驗證、商城時效、紀念頁管理 */
+.fld input.bad,.fld select.bad,.fld textarea.bad{border-color:var(--red);background:#fff8f7}
+.ferr{display:block;color:var(--red);font-size:12.5px;margin-top:3px}
+label.consent{display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:14px;line-height:1.5;flex-wrap:wrap}
+label.consent input{margin-top:4px}
+label.consent .ferr{flex-basis:100%;margin-left:22px}
+.shop .it.off{opacity:.55;background:#f6f3ee}
+.mem-tools{max-width:520px;margin:14px auto 0;padding:12px 14px;background:#fff;border:1px dashed #c9a27c;border-radius:12px;text-align:left}
+.mem-tools label.consent{margin-top:8px}
+.msgs .m.hid{opacity:.55}
+.photos figure.sel img{outline:3px solid #c9a27c;outline-offset:2px}
