@@ -66,6 +66,16 @@ const FREEZER_FEE = 200;        // 超過後每日費用
 const DUR = { ceremony: 90, groom: 60, aqua: 240, ret: 60 }; // 分鐘
 const CHECK_ITEMS = { photo: '點燈照', slides: '追思投影片', props: '祝福備品' };
 const ADDON_CATS = ['骨灰罐', '紀念品', '儀式', '紙紮代燒'];
+/** 方案含的告別式分鐘數（0＝不含告別式）；舊的價格快照沒有這個欄位時看價目表 */
+const planCer = c => planOf(c)?.cer ?? plan(c.planId)?.cer ?? 0;
+const cerDur = c => planCer(c) || 60;
+/** 要準備追思投影片：方案內含，或另外加購 */
+const needSlides = c => !!(planOf(c)?.slides ?? plan(c.planId)?.slides) || c.addons.some(a => addon(a.addonId)?.slides);
+const cerItems = c => Object.entries(CHECK_ITEMS).filter(([k]) => k !== 'slides' || needSlides(c));
+const cerChecked = c => cerItems(c).every(([k]) => c.ceremony?.checklist?.[k]);
+/** 電話只留數字，比對重複客戶用 */
+const normPhone = s => String(s || '').replace(/\D/g, '');
+const samePhone = (phone, exceptId) => { const p = normPhone(phone); return p.length < 8 ? [] : S.cases.filter(x => x.id !== exceptId && normPhone(x.customer.phone) === p); };
 /** 祝福商城可以訂到什麼時候：紙紮要在水化前代燒、腳印與毛髮要在水化前取，鮮花要在告別式前布置 */
 const SHOP_WHEN = { body: '水化開始前', ceremony: '告別式前', open: '結案前都可以' };
 const shopWhen = a => a.when || (a.cat === '紙紮代燒' || a.cat === '紀念品' ? 'body' : a.cat === '儀式' ? 'ceremony' : 'open');
@@ -128,6 +138,7 @@ const PERMS = {
   staff: { roles: ['店長'], name: '員工、職務、分潤與設備' },
   roster: { roles: ['店長'], name: '排班、核准劃休、補登打卡、夜間待命' },
   delLead: { roles: ['店長', '客服'], name: '刪除潛客' },
+  reopen: { roles: ['店長'], name: '重新開啟已結案的案件' },
 };
 const can = k => PERMS[k].roles.includes(actor().role);
 const permNote = k => `「${PERMS[k].name}」只有${PERMS[k].roles.join('、')}可以操作`;
@@ -186,7 +197,7 @@ function barcodeSVG(text, h = 56) {
 
 /* ---------- 計價與帳務 ---------- */
 /* 價格鎖在案件上：選方案、加購的當下記下單價，之後改價目表不影響已建立的案件 */
-const snapOf = p => p ? { id: p.id, name: p.name, base: p.base, baseKg: p.baseKg, perKg: p.perKg, at: nowDT() } : null;
+const snapOf = p => p ? { id: p.id, name: p.name, base: p.base, baseKg: p.baseKg, perKg: p.perKg, cer: p.cer ?? 0, slides: !!p.slides, at: nowDT() } : null;
 function snapPlan(c) { c.planSnap = snapOf(plan(c.planId)); }
 const planOf = c => c.planSnap?.id === c.planId ? c.planSnap : plan(c.planId);
 const priceFor = (p, w) => p ? p.base + Math.max(0, Math.ceil((+w || 0) - p.baseKg)) * p.perKg : 0;
@@ -321,7 +332,7 @@ function events() {
       ev.push({ kind: 'pickup', c, start: c.pickup.date + 'T' + sl.start, end: c.pickup.date + 'T' + sl.end, staff: [c.pickup.driverId].filter(Boolean) });
     }
     if (c.ceremony?.type === '告別式' && c.ceremony.start)
-      ev.push({ kind: 'ceremony', c, start: c.ceremony.start, end: fmtDT(addMin(parseDT(c.ceremony.start), DUR.ceremony)), res: c.ceremony.hallId, staff: c.ceremony.staffIds || [] });
+      ev.push({ kind: 'ceremony', c, start: c.ceremony.start, end: fmtDT(addMin(parseDT(c.ceremony.start), cerDur(c))), res: c.ceremony.hallId, staff: c.ceremony.staffIds || [] });
     if (c.groom?.start)
       ev.push({ kind: 'groom', c, start: c.groom.start, end: fmtDT(addMin(parseDT(c.groom.start), DUR.groom)), staff: [c.groom.groomerId] });
     if (c.aqua?.start)
@@ -423,10 +434,11 @@ function checklist(c) {
     case 's3': {
       const r = [{ ok: !!c.ceremony?.type, t: '與飼主確認儀式安排' }];
       if (c.ceremony?.type === '告別式') r.push(
+        ...(planCer(c) ? [] : [{ ok: false, t: '目前方案不含告別式，請改成含告別式的方案' }]),
         { ok: !!(c.ceremony.start && c.ceremony.hallId && c.ceremony.staffIds?.length), t: '鎖定儀式時間＋場地＋人員' },
         { ok: !!c.groom?.groomerId, t: '儀式前自動派工美容' },
         { ok: !!c.groom?.doneAt, t: '美容完成' },
-        { ok: Object.keys(CHECK_ITEMS).every(k => c.ceremony.checklist?.[k]), t: '檢核點燈照／投影片／祝福備品' },
+        { ok: cerChecked(c), t: '檢核' + cerItems(c).map(([, l]) => l).join('／') },
         { ok: !!c.ceremony.doneAt, t: '告別式完成' });
       r.push({ ok: paid(c) > 0 && due(c) <= 0, t: c.ceremony?.type === '不儀式' ? '不儀式：水化前先收費＋開立電子發票' : '告別式當天收費＋開立電子發票' });
       return r;
@@ -437,11 +449,12 @@ function checklist(c) {
       { ok: !!c.aqua?.doneAt, t: '水化作業完成' },
       { ok: !!c.bone?.confirmedAt, t: '骨骼確認（現場撿骨／線上確認）' },
       { ok: c.processing.wash, t: '清洗排列' },
-      { ok: c.processing.grind && c.processing.urn, t: '骨灰磨粉入罐' }];
+      { ok: c.processing.grind && c.processing.urn, t: '骨灰磨粉＋掃碼入罐' }];
     case 's5': return [
       { ok: c.subOrders.every(o => o.status === '已交付'), t: '委外紀念品子單全部交付' },
       { ok: !!c.ret?.method && (c.ret.method !== '司機送回' || !!c.ret.driverId), t: '安排返家（司機送回／自取／宅配）' },
-      { ok: !!c.sign?.at, t: '飼主簽收' },
+      { ok: !!c.ret?.scanAt, t: '交付前掃碼核對骨灰罐' },
+      { ok: !!c.sign?.at, t: c.ret?.method === '宅配' ? '寄出並確認飼主收到' : '飼主簽收' },
       { ok: due(c) <= 0, t: '款項已結清' }];
   }
   return [];
@@ -457,7 +470,18 @@ function defaultOwner(c, st) {
   return (pool.find(s => worksOn(s, today())) || pool[0])?.id || null;
 }
 
-function advance(c) {
+/** 進入下一階段時傳給飼主的 LINE（推進前先給員工看） */
+function advanceMsg(c, next) {
+  return {
+    s1: `您好，已為${c.pet.name}建立服務案件，編號 ${c.no || 'PA-（建檔時產生）'}。後續進度都會透過 LINE 通知您，也可以在官網用編號和手機查詢。`,
+    s2: `${c.pet.name}的報價已確認，我們將安排接體，請留意專員來電。`,
+    s3: `${c.pet.name}已安置妥當，接下來將與您確認美容與告別儀式。`,
+    s4: `${c.pet.name}即將進行水化，完成後會請您確認骨骼。`,
+    s5: `${c.pet.name}的骨灰已入罐，正在準備紀念品與返家安排。`,
+    closed: `${c.pet.name}已平安回家，謝謝您的信任。紀念頁會一直為牠保留。`,
+  }[next];
+}
+function advance(c, tell = true) {
   const i = stageIdx(c.status); const next = ORDER[i + 1]; if (!next) return;
   if (c.status === 'lead') assignNumber(c);
   if (next === 's5') syncSubOrders(c);
@@ -468,17 +492,28 @@ function advance(c) {
   }
   c.status = next;
   if (next !== 'closed') c.owners[next] ||= defaultOwner(c, next);
-  addLog(c, `進入「${stage(next).name}」` + (c.owners[next] ? `，負責人：${staffName(c.owners[next])}` : ''));
-  const msg = {
-    s1: `您好，已為${c.pet.name}建立服務案件，編號 ${c.no}。後續進度都會透過 LINE 通知您。`,
-    s2: `${c.pet.name}的報價已確認，我們將安排接體，請留意專員來電。`,
-    s3: `${c.pet.name}已安置妥當，接下來將與您確認美容與告別儀式。`,
-    s4: `${c.pet.name}即將進行水化，完成後會請您確認骨骼。`,
-    s5: `${c.pet.name}的骨灰已入罐，正在準備紀念品與返家安排。`,
-    closed: `${c.pet.name}已平安回家，謝謝您的信任。紀念頁會一直為牠保留。`,
-  }[next];
-  if (msg) notify(c, msg);
+  addLog(c, `進入「${stage(next).name}」` + (c.owners[next] ? `，負責人：${staffName(c.owners[next])}` : '') + (tell ? '' : '（這次沒有通知飼主）'));
+  const msg = advanceMsg(c, next);
+  if (msg && tell) notify(c, msg);
   onStageEnter(c);
+}
+/** 結案後發現要補做（紀念品重做、資料更正）：店長重新開啟，回到精工／返家 */
+function reopenCase(c, reason) {
+  (c.reopens ??= []).push({ at: nowDT(), by: actor().name, byId: actor().id, reason, closedAt: c.closedAt });
+  if (c.share) addLog(c, `轉介醫院分潤 ${money(c.share.amount)} 先取消，重新結案時再計算`, '系統');
+  c.share = null; c.closedAt = null; c.status = 's5';
+  if (!assignable(staff(c.owners.s5))) c.owners.s5 = defaultOwner(c, 's5');
+  addLog(c, `重新開啟案件（回到「${stage('s5').name}」）・原因：${reason}`);
+}
+/** 換方案（例如經典水化改辦告別式）：價格鎖新方案；已確認過報價的，自動傳新報價請飼主確認 */
+function switchPlan(c, pid, why) {
+  const amt = planPrice(c), from = planOf(c)?.name || '—';
+  c.planId = pid; snapPlan(c);
+  addLog(c, `方案「${from}」改為「${planOf(c).name}」（${why}）：${money(amt)} → ${money(planPrice(c))}`);
+  if (c.quoteConfirmed && quoteChanged(c)) {
+    notify(c, `因為${why}，${c.pet.name}的方案改為「${planOf(c).name}」，方案金額 ${money(c.quote.planAmt)} → ${money(planPrice(c))}，目前合計 ${money(billTotal(c))}。請回覆確認，謝謝您。`);
+    c.quoteResentAt = nowDT();
+  } else c.quoteResentAt = null;
 }
 
 function newCase(p = {}) {
@@ -501,6 +536,9 @@ function addAddon(c, addonId, qty = 1, online = false) {
 
 /** 舊資料補上：方案與加購單價快照、報價紀錄、不儀式的決定日 */
 function ensureCaseState() {
+  // 方案含不含告別式、含不含投影片；舊的價格快照補上
+  S.plans.forEach(p => { p.cer ??= { p1: 0, p2: 30, p3: 90 }[p.id] ?? 60; p.slides ??= p.id === 'p3'; });
+  S.addons.forEach(a => { a.slides ??= a.id === 'a6'; });
   S.cases.forEach(c => {
     if (c.planId && !c.planSnap) { snapPlan(c); c.planSnap.at = c.createdAt; }
     c.addons.forEach(a => { const ad = addon(a.addonId); a.price ??= ad?.price ?? 0; a.name ??= ad?.name; a.cat ??= ad?.cat; });
@@ -509,6 +547,10 @@ function ensureCaseState() {
     c.memorial.messages.forEach(m => { m.id ??= uid(); });
   });
   S.staff.forEach(s => { if (s.role === '管理者') s.role = '店長'; });
+  S.cases.forEach(c => {
+    if (c.planSnap && c.planSnap.cer === undefined) { const p = plan(c.planSnap.id); c.planSnap.cer = p?.cer ?? 0; c.planSnap.slides = !!p?.slides; }
+    if (/\D/.test(c.customer.phone || '')) c.customer.phone = normPhone(c.customer.phone);
+  });
   // 點燈祈福不限告別式，結案前都可以點
   S.addons.forEach(a => { if (a.id === 'a7' && !a.when) a.when = 'open'; });
 }

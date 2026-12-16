@@ -251,8 +251,8 @@ function reassignDay(sid, date, onlyUnfit = false) {
       if (d) { p.driverId = d.id; if (c.owners.s2 === sid) c.owners.s2 = d.id; addLog(c, `${who()} ${why}，接體改派 ${d.name}`, '系統'); gone(c, ['pickup', 'owner:s2'], '接體', `${date} ${PICKUP_SLOTS[p.slot].name}`); onPickupDispatched(c); done.push(`接體・${c.pet.name} → ${d.name}`); } else fail.push(`接體・${c.pet.name}`);
     }
     const cer = c.ceremony;
-    if (cer?.start?.startsWith(date) && !cer.doneAt && cer.staffIds?.includes(sid) && !keep(cer.start, fmtDT(addMin(parseDT(cer.start), DUR.ceremony)))) {
-      const d = autoStaff('禮儀師', cer.start, fmtDT(addMin(parseDT(cer.start), DUR.ceremony)), c.id, 'ceremony');
+    if (cer?.start?.startsWith(date) && !cer.doneAt && cer.staffIds?.includes(sid) && !keep(cer.start, fmtDT(addMin(parseDT(cer.start), cerDur(c))))) {
+      const d = autoStaff('禮儀師', cer.start, fmtDT(addMin(parseDT(cer.start), cerDur(c))), c.id, 'ceremony');
       if (d) { cer.staffIds = cer.staffIds.map(x => x === sid ? d.id : x); addLog(c, `${who()} ${why}，告別式改派 ${d.name}`, '系統'); gone(c, ['ceremony'], '告別式', cer.start); onCeremonyLocked(c); done.push(`告別式・${c.pet.name} → ${d.name}`); } else fail.push(`告別式・${c.pet.name}`);
     }
     if (c.groom?.groomerId === sid && c.groom.start.startsWith(date) && !c.groom.doneAt && !keep(c.groom.start, fmtDT(addMin(parseDT(c.groom.start), DUR.groom)))) {

@@ -29,6 +29,7 @@ function selF(c, label, path, options, extra = '') {
 }
 A.setF = (id, path, v, num) => {
   const c = getCase(id); const before = getP(c, path);
+  if (path === 'customer.phone') v = normPhone(v) || v.trim();
   setP(c, path, num ? +v : v);
   if (path === 'planId') snapPlan(c);   // 選方案的當下鎖定單價
   if (['planId', 'pet.weight'].includes(path) && String(before) !== String(getP(c, path)) && c.status === 's1' && c.quoteConfirmed) {
@@ -54,7 +55,7 @@ function alerts() {
     if (c.status === 's3' && !c.ceremony?.type) a.push({ lv: 'blue', c, t: '尚未與飼主約定儀式' });
     if (c.status === 's3' && c.ceremony?.type === '告別式' && c.ceremony.start && !c.ceremony.doneAt) {
       const h = (parseDT(c.ceremony.start) - now) / 36e5;
-      if (h < 36 && !Object.keys(CHECK_ITEMS).every(k => c.ceremony.checklist?.[k])) a.push({ lv: 'amber', c, t: `告別式 ${nice(c.ceremony.start)}，點燈照／投影片／備品尚未檢核完成` });
+      if (h < 36 && !cerChecked(c)) a.push({ lv: 'amber', c, t: `告別式 ${nice(c.ceremony.start)}，${cerItems(c).filter(([k]) => !c.ceremony.checklist?.[k]).map(([, l]) => l).join('／')}尚未檢核` });
       if (h < 36 && due(c) > 0) a.push({ lv: 'blue', c, t: `告別式當天需收費 ${money(due(c))}` });
     }
     if (c.bone?.method === '線上' && c.bone.requestedAt && !c.bone.confirmedAt) a.push(c.bone.question && !c.bone.question.resolvedAt ? { lv: 'red', c, t: '飼主對骨骼照片有疑問，請盡快聯繫說明' } : { lv: 'blue', c, t: '等待飼主線上確認骨骼' });
@@ -142,10 +143,11 @@ function viewNew() {
         <div class="form-grid">
           <label class="fld"><span>來源</span><select name="source">${SOURCES.map(s => opt(s, s, '電話')).join('')}</select></label>
           <label class="fld"><span>飼主姓名</span><input name="cname" required></label>
-          <label class="fld"><span>電話</span><input name="phone" required placeholder="09xx-xxx-xxx"></label>
+          <label class="fld"><span>電話</span><input name="phone" required inputmode="tel" placeholder="0912345678" oninput="A.dupCheck(this.value)"></label>
           <label class="fld"><span>LINE ID</span><input name="line"></label>
           <label class="fld" style="grid-column:span 2"><span>地址（接體地點）</span><input name="address"></label>
         </div>
+        <div id="dupBox"></div>
         <h3 style="margin-top:14px">寵物資料</h3>
         <div class="form-grid">
           <label class="fld"><span>名字</span><input name="pname" required></label>
@@ -177,18 +179,39 @@ A.aiParse = () => {
   const hp = S.hospitals.find(h => t.includes(h.name) || t.includes(h.name.replace('動物醫院', ''))); if (hp) { f.hospital.value = hp.id; got.push('轉介醫院'); }
   f.source.value = 'AI客服'; f.note.value = 'AI 收單原文：' + t.slice(0, 120);
   if (/價格|方案|問/.test(t) && !/確定|預約/.test(t)) f.intent.value = 'lead';
+  A.dupCheck(f.phone.value);
   $('#aiOut').innerHTML = `<div class="okbox">已擷取：${got.join('、') || '（無）'}。請確認左側表單後建立。</div>`;
 };
+const dupLine = x => `<a href="#/case/${x.id}">${esc(x.pet.name || '（未命名）')}</a>（${[x.no, x.status === 'cancelled' ? '已取消' : stage(x.status).short, x.createdAt.slice(0, 10)].filter(Boolean).join('・')}）`;
+A.dupCheck = v => {
+  const box = $('#dupBox'); if (!box) return;
+  const m = samePhone(v);
+  box.innerHTML = m.length ? `<div class="warnbox small" style="margin-top:8px">這支電話已有 ${m.length} 筆紀錄：${m.map(dupLine).join('、')}<br>${m.some(x => x.status === 'lead') ? '還在潛客名單的那筆可能就是同一次諮詢，按「建立」時可以選擇合併。' : '可能是回頭客，或同一位飼主的另一隻寶貝。'}</div>` : '';
+};
 A.createCase = () => {
-  const f = $('#newForm'); const intent = f.intent.value;
+  const f = $('#newForm'); const intent = f.intent.value, phone = normPhone(f.phone.value) || f.phone.value.trim(), pname = f.pname.value.trim();
+  // 同一支電話、同一隻寶貝還在潛客名單：問要不要合併，避免同一位飼主拆成兩筆
+  const lead = samePhone(phone).find(x => x.status === 'lead' && (!x.pet.name || x.pet.name === pname));
+  if (lead && confirm(`這支電話已在潛客名單：${lead.pet.name || '（未命名）'}・${lead.customer.name}（${lead.createdAt.slice(0, 10)} 建立）。\n\n按「確定」合併到那一筆（補上這次填的資料）\n按「取消」另外新增一筆`)) {
+    const fill = (o, k, v) => { if (v && !o[k]) o[k] = v; };
+    fill(lead.customer, 'name', f.cname.value.trim()); fill(lead.customer, 'line', f.line.value.trim()); fill(lead.customer, 'address', f.address.value.trim());
+    fill(lead.pet, 'name', pname); fill(lead.pet, 'breed', f.breed.value.trim()); fill(lead.pet, 'weight', +f.weight.value || 0); fill(lead, 'hospitalId', f.hospital.value);
+    if (f.note.value.trim()) lead.note = [lead.note, f.note.value.trim()].filter(Boolean).join('\n');
+    addLog(lead, `${f.source.value} 再次進線，合併到這筆潛客`);
+    if (intent === 's1') { lead.pet.passed ||= today(); advance(lead); if (actor().role === '客服') lead.owners.s1 = actor().id; }
+    save(); toast(intent === 's1' ? `已合併並建檔：${lead.no}` : '已合併到原本的潛客');
+    location.hash = '#/case/' + lead.id; return;
+  }
   const c = newCase({
     source: f.source.value, hospitalId: f.hospital.value, note: f.note.value, status: 'lead',
-    customer: { name: f.cname.value.trim(), phone: f.phone.value.trim(), line: f.line.value.trim(), address: f.address.value.trim() },
-    pet: { name: f.pname.value.trim(), species: f.species.value, breed: f.breed.value.trim(), weight: +f.weight.value || 0, passed: today() },
+    customer: { name: f.cname.value.trim(), phone, line: f.line.value.trim(), address: f.address.value.trim() },
+    pet: { name: pname, species: f.species.value, breed: f.breed.value.trim(), weight: +f.weight.value || 0, passed: today() },
   });
   c.owners.lead = S.actorId;
+  const prev = samePhone(phone);
   S.cases.push(c);
   addLog(c, `${c.source} 進線建立${intent === 'lead' ? '潛客' : '案件'}`);
+  if (prev.length) addLog(c, `同一支電話之前有：${prev.map(x => `${x.pet.name}（${x.no || '潛客'}）`).join('、')}`, '系統');
   if (intent === 's1') { advance(c); c.owners.s1 = actor().role === '客服' ? actor().id : c.owners.s1; }
   save(); toast(intent === 's1' ? `已建檔：${c.no}` : '已加入潛客名單');
   location.hash = '#/case/' + c.id;
@@ -242,7 +265,20 @@ A.setOwner = (id, v) => {
   if (old) onUnassigned(c, old, ['owner:' + c.status], `${stage(c.status).name}負責人`);
   if (v) onOwnerChange(c, v); save(); render();
 };
-A.advance = id => { const c = getCase(id); if (!checklist(c).every(x => x.ok)) return; advance(c); save(); toast(`已進入：${stage(c.status).name}`); render(); };
+A.advance = id => {
+  const c = getCase(id); if (!checklist(c).every(x => x.ok)) return;
+  const next = ORDER[stageIdx(c.status) + 1], msg = advanceMsg(c, next), o = next !== 'closed' ? c.owners[next] || defaultOwner(c, next) : null;
+  openModal(`<h2>${esc(ADVANCE_LABEL[c.status])}</h2>
+    <p>${esc(c.pet.name)} 將進入「<b>${esc(stage(next).name)}</b>」${o ? `，負責人 <b>${esc(staffName(o))}</b>` : ''}。</p>
+    ${next === 'closed' ? `<div class="warnbox small">結案後${c.hospitalId ? '會計入轉介醫院分潤，' : ''}案件就不能再修改；之後需要補做，只有店長可以重新開啟。</div>` : ''}
+    ${msg ? `<label class="consent"><input type="checkbox" id="advTell" checked> 傳 LINE 通知飼主${c.customer.line ? '' : '（飼主沒有 LINE，會提醒你改打電話）'}</label>
+      <div class="infobox small" style="margin-top:6px">${esc(msg)}</div>` : ''}
+    <div class="row end" style="margin-top:12px"><button class="btn sec" onclick="closeModal()">取消</button><button class="btn" onclick="A.advanceGo('${c.id}')">確定 ${ico('right')}</button></div>`);
+};
+A.advanceGo = id => {
+  const c = getCase(id), tell = $('#advTell') ? $('#advTell').checked : true; closeModal(); if (!checklist(c).every(x => x.ok)) return render();
+  advance(c, tell); save(); toast(`已進入：${stage(c.status).name}`); render();
+};
 A.delCase = id => { if (!guard('delLead') || !confirm('確定刪除這筆潛客？')) return; S.cases = S.cases.filter(c => c.id !== id); save(); location.hash = '#/board'; };
 A.showLabel = id => {
   const c = getCase(id);
@@ -254,7 +290,9 @@ A.showLabel = id => {
 };
 
 function infoCard(c) {
+  const dup = samePhone(c.customer.phone, c.id);
   return `<div class="card"><h3>${ico('contact')} 飼主與寵物</h3>
+    ${dup.length ? `<div class="infobox small">同一支電話還有：${dup.map(dupLine).join('、')}</div>` : ''}
     <div class="form-grid">
       ${fld(c, '飼主', 'customer.name')}${fld(c, '電話', 'customer.phone')}${fld(c, 'LINE ID', 'customer.line')}
       ${selF(c, '來源', 'source', SOURCES)}
@@ -512,14 +550,15 @@ A.freezerIn = id => {
 
 function panelS3(c) {
   const cer = c.ceremony || {}; const g = c.groom;
-  const typeSel = `<div class="row"><b>儀式安排：</b>${['告別式', '不儀式'].map(t => `<label><input type="radio" name="cerType" ${cer.type === t ? 'checked' : ''} onchange="A.cerType('${c.id}','${t}')"> ${t === '告別式' ? '舉行告別式（當天收費）' : '不舉行儀式（先收費）'}</label>`).join('')}</div>`;
+  const pn = planOf(c)?.name || '未選方案', pc = planCer(c);
+  const typeSel = `<div class="small muted" style="margin-bottom:4px">方案：${esc(pn)}${pc ? `（含 ${pc} 分鐘告別式）` : '（不含告別式）'}${cer.keepPlan ? '・不舉行儀式，飼主同意維持原方案' : ''}</div><div class="row"><b>儀式安排：</b>${['告別式', '不儀式'].map(t => `<label><input type="radio" name="cerType" ${cer.type === t ? 'checked' : ''} onchange="A.cerType('${c.id}','${t}')"> ${t === '告別式' ? '舉行告別式（當天收費）' : '不舉行儀式（先收費）'}</label>`).join('')}</div>`;
   if (!cer.type) return `<div class="sub">${typeSel}</div>`;
   if (cer.type === '不儀式') return `<div class="sub">${typeSel}<div class="infobox" style="margin-top:8px">不舉行儀式：請先於右側「報價與帳務」收費並開立電子發票，才能進入水化排程。</div></div>`;
   const start = cer.start || ''; const locked = !!cer.start;
   return `<div class="sub">${typeSel}</div>
     <div class="sub"><h4>① 鎖定儀式時間＋場地＋人員（防撞期）</h4>
       <div class="form-grid">
-        <label class="fld"><span>開始時間（${DUR.ceremony} 分鐘）</span><input type="datetime-local" id="cerStart" value="${start}" ${cer.doneAt ? 'disabled' : ''}></label>
+        <label class="fld"><span>開始時間（${cerDur(c)} 分鐘）</span><input type="datetime-local" id="cerStart" value="${start}" ${cer.doneAt ? 'disabled' : ''}></label>
         <label class="fld"><span>場地</span><select id="cerHall" ${cer.doneAt ? 'disabled' : ''}>${S.resources.filter(r => r.type === 'hall').map(r => opt(r.id, r.name, cer.hallId)).join('')}</select></label>
         <label class="fld"><span>禮儀師（留空＝自動派）</span><select id="cerStaff" ${cer.doneAt ? 'disabled' : ''}>${staffOpts('禮儀師', cer.staffIds?.[0], start.slice(0, 10) || today())}</select></label>
       </div>
@@ -531,17 +570,32 @@ function panelS3(c) {
       ${g ? `<div class="${g.doneAt ? 'okbox' : 'infobox'}">${ico('scissors')} ${nice(g.start)}・美容師 <b>${staffName(g.groomerId)}</b>${g.doneAt ? `・已完成 ${nice(g.doneAt).slice(5)}` : ''}</div>${g.doneAt ? '' : `<div class="row end"><button class="btn" onclick="A.groomDone('${c.id}')">${ico('check')} 美容完成</button></div>`}` : '<div class="muted small">鎖定儀式後自動派工</div>'}
     </div>
     <div class="sub"><h4>③ 儀式備品檢核</h4>
-      <div class="row">${Object.entries(CHECK_ITEMS).map(([k, l]) => `<label><input type="checkbox" ${cer.checklist?.[k] ? 'checked' : ''} ${locked ? '' : 'disabled'} onchange="A.cerCheck('${c.id}','${k}',this.checked)"> ${l}</label>`).join('')}</div>
+      <div class="row">${cerItems(c).map(([k, l]) => `<label><input type="checkbox" ${cer.checklist?.[k] ? 'checked' : ''} ${locked ? '' : 'disabled'} onchange="A.cerCheck('${c.id}','${k}',this.checked)"> ${l}</label>`).join('')}</div>
+      ${needSlides(c) ? '' : '<div class="small muted" style="margin-top:4px">本案沒有追思投影片（方案不含，也沒有加購），不用準備</div>'}
     </div>
     <div class="sub"><h4>④ 告別式</h4>
       ${cer.doneAt ? `<div class="okbox">已於 ${nice(cer.doneAt)} 完成</div>` : (() => {
-        const miss = [!locked && '鎖定告別式時間', locked && !g?.doneAt && '美容完成', ...Object.entries(CHECK_ITEMS).filter(([k]) => !cer.checklist?.[k]).map(([, l]) => l)].filter(Boolean);
+        const miss = [!locked && '鎖定告別式時間', locked && !g?.doneAt && '美容完成', ...cerItems(c).filter(([k]) => !cer.checklist?.[k]).map(([, l]) => l)].filter(Boolean);
         return `<div class="row"><span class="muted small">當天請於右側收費（含外購紙紮代燒費）並開立電子發票</span><span class="sp"></span>${whyNot(miss)}<button class="btn" ${miss.length ? 'disabled' : ''} onclick="A.cerDone('${c.id}')">${ico('check')} 告別式完成</button></div>`; })()}
     </div>
     ${addonEditor(c)}`;
 }
 A.cerType = (id, t) => {
+  const c = getCase(id), pc = planCer(c);
+  // 經典水化不含告別式；含告別式的方案改成不舉行儀式，價格也該跟著調
+  if (t === '告別式' ? pc > 0 : !pc || c.ceremony?.type === '不儀式') return A.cerTypeGo(id, t, '');
+  const now = planPrice(c), alts = S.plans.filter(p => t === '告別式' ? (p.cer || 0) > 0 : !p.cer);
+  const btns = alts.map(p => { const d = priceFor(p, c.pet.weight) - now; return `<button class="btn" onclick="A.cerTypeGo('${id}','${t}','${p.id}')">改成「${esc(p.name)}」${d ? `（${d > 0 ? '+' : '−'}${money(Math.abs(d))}）` : ''}</button>`; });
+  openModal(`<h2>${t === '告別式' ? '目前方案不含告別式' : '目前方案含告別式'}</h2>
+    <p>${esc(c.pet.name)}選的是「${esc(planOf(c)?.name || '—')}」（${money(now)}），${t === '告別式' ? '不含告別式。要舉行告別式，請改成含告別式的方案：' : `含 ${pc} 分鐘告別式。不舉行儀式的話，可以改成不含告別式的方案：`}</p>
+    <div class="row" style="flex-wrap:wrap;gap:8px">${btns.join('') || '<span class="muted small">價目表沒有適合的方案，請店長到「方案與加購品」設定</span>'}</div>
+    ${t === '不儀式' ? `<div class="row" style="margin-top:8px"><button class="btn sec" onclick="A.cerTypeGo('${id}','不儀式','keep')">維持原方案（飼主同意）</button></div>` : ''}
+    <p class="small muted" style="margin-top:10px">改方案後會自動傳新報價給飼主確認，確認前不能收款。</p>
+    <div class="row end"><button class="btn ghost" onclick="closeModal();render()">取消</button></div>`);
+};
+A.cerTypeGo = (id, t, pid) => {
   const c = getCase(id), cer = c.ceremony, g = c.groom && !c.groom.doneAt ? c.groom : null;
+  closeModal();
   if (t === '不儀式' && cer?.type === '告別式') {
     if (cer.doneAt) { toast('告別式已經完成，不能改成不舉行儀式', 'alert'); return render(); }
     const parts = [cer.start && `告別式 ${nice(cer.start)}・${resource(cer.hallId)?.name}・${(cer.staffIds || []).map(staffName).join('、')}`, g && `美容 ${nice(g.start)}・${staffName(g.groomerId)}`].filter(Boolean);
@@ -552,10 +606,13 @@ A.cerType = (id, t) => {
   }
   c.ceremony = t === '不儀式' ? { type: t, at: nowDT() } : Object.assign({ checklist: {} }, cer?.type === '告別式' ? cer : {}, { type: t });
   if (t === '不儀式' && !c.groom?.doneAt) c.groom = null;
-  addLog(c, `儀式安排：${t}`); save(); render();
+  addLog(c, `儀式安排：${t}`);
+  if (pid === 'keep') { c.ceremony.keepPlan = true; addLog(c, `不舉行儀式，飼主同意維持「${planOf(c)?.name}」方案`); }
+  else if (pid) { switchPlan(c, pid, t === '告別式' ? '要舉行告別式' : '不舉行儀式'); toast('已改方案並傳新報價給飼主'); }
+  save(); render();
 };
 A.suggestCer = id => {
-  const c = getCase(id); const s = suggestSlot('hall', '禮儀師', DUR.ceremony, 'ceremony', c, dayOffset(1));
+  const c = getCase(id); const s = suggestSlot('hall', '禮儀師', cerDur(c), 'ceremony', c, dayOffset(1));
   if (!s) { $('#cerMsg').innerHTML = '<div class="errbox">兩週內找不到可用時段</div>'; return; }
   $('#cerStart').value = s.start; $('#cerHall').value = s.resId; $('#cerStaff').value = s.staffId;
   $('#cerMsg').innerHTML = `<div class="infobox">建議：${nice(s.start)}・${resource(s.resId).name}・${staffName(s.staffId)}，確認後按「鎖定」</div>`;
@@ -563,7 +620,7 @@ A.suggestCer = id => {
 A.lockCer = id => {
   const c = getCase(id); const start = $('#cerStart').value, hallId = $('#cerHall').value; let sid = $('#cerStaff').value;
   if (!start) { $('#cerMsg').innerHTML = '<div class="errbox">請選擇時間</div>'; return; }
-  const end = fmtDT(addMin(parseDT(start), DUR.ceremony)); const errs = [];
+  const end = fmtDT(addMin(parseDT(start), cerDur(c))); const errs = [];
   resourceConflicts(hallId, start, end, c.id, 'ceremony').forEach(e => errs.push(`${resource(hallId).name} 已被「${e.c.pet.name}」${EV_LABEL[e.kind]}佔用（${hm(e.start)}–${hm(e.end)}）`));
   if (sid) {
     const st = staff(sid);
@@ -622,12 +679,14 @@ function panelS4(c) {
           <div class="row end"><button class="btn sec sm" onclick="A.boneConfirm('${c.id}')">飼主以電話確認（代為登記）</button></div>`
           : `<div class="row end"><button class="btn" ${bonePhotos(c).length ? '' : 'disabled title="請先上傳骨骼排列照片"'} onclick="A.boneRequest('${c.id}')">傳送骨骼照片請飼主確認</button></div>${bonePhotos(c).length ? `<div class="small muted">會傳送水化完成後上傳的 ${bonePhotos(c).length} 張照片</div>` : '<div class="small muted">請先於下方上傳骨骼排列照片（只有水化完成後上傳的照片會給飼主看）</div>'}`) : ''}`}
     </div>
-    <div class="sub"><h4>④ 清洗排列 → 骨灰磨粉入罐</h4>
+    <div class="sub"><h4>④ 清洗排列 → 骨灰磨粉 → 掃碼入罐</h4>
       <div class="row">
         <label><input type="checkbox" ${pr.wash ? 'checked' : ''} ${b.confirmedAt ? '' : 'disabled'} onchange="A.proc('${c.id}','wash',this.checked)"> 清洗排列</label>
         <label><input type="checkbox" ${pr.grind ? 'checked' : ''} ${pr.wash ? '' : 'disabled'} onchange="A.proc('${c.id}','grind',this.checked)"> 骨灰磨粉</label>
-        <label><input type="checkbox" ${pr.urn ? 'checked' : ''} ${pr.grind ? '' : 'disabled'} onchange="A.proc('${c.id}','urn',this.checked)"> 入罐（${urn ? esc(urn.name) : '方案標準罐'}）</label>
       </div>
+      ${pr.urn ? `<div class="okbox">${ico('check')} 已掃碼核對並入罐（${urn ? esc(urn.name) : '方案標準罐'}）${pr.urnAt ? '・' + nice(pr.urnAt) : ''}　<a href="javascript:void(0)" class="small" onclick="A.proc('${c.id}','urn',false)">取消入罐</a></div>`
+      : `<div class="row" style="margin-top:8px"><input id="urnScan" class="mono" placeholder="掃描水化籃上的條碼" style="width:200px" ${pr.grind ? '' : 'disabled'} onkeydown="if(event.key==='Enter')A.urnScan('${c.id}')"><button class="btn" ${pr.grind ? '' : 'disabled'} onclick="A.urnScan('${c.id}')">核對並入罐（${urn ? esc(urn.name) : '方案標準罐'}）</button>${pr.grind ? '' : whyNot(['骨灰磨粉'])}</div>
+        <div class="small muted" style="margin-top:4px">骨灰罐貼上本案標籤後，掃描水化籃條碼核對相同才入罐${pr.grind ? `。示範用：<a href="javascript:void(0)" class="mono" onclick="document.getElementById('urnScan').value='${c.code}'">${c.code}</a>（點一下填入）` : ''}</div>`}
     </div>`;
 }
 A.suggestAqua = id => {
@@ -672,43 +731,93 @@ function boneQClose(c, how) {
   voidTasks(c.id, null, ['boneq']);
 }
 A.boneQDone = id => { const c = getCase(id); boneQClose(c, '已向飼主說明'); addLog(c, '已向飼主說明骨骼照片的疑問'); save(); render(); toast('已記錄，等飼主在進度頁確認'); };
+A.urnScan = id => {
+  const c = getCase(id), scan = $('#urnScan').value;
+  if (!c.processing.grind) return;
+  if (!verifyScan(c, scan)) { toast('條碼不符！請確認骨灰是否來自本案的水化籃', 'x'); addLog(c, `入罐掃碼失敗（輸入：${scan || '空白'}）`); onScanMismatch(c, '入罐', scan); save(); return; }
+  c.processing.urn = true; c.processing.urnAt = nowDT(); addLog(c, '掃碼核對成功，骨灰入罐'); save(); render();
+};
 A.proc = (id, k, v) => { const c = getCase(id); c.processing[k] = v; if (!v) { if (k === 'wash') c.processing.grind = c.processing.urn = false; if (k === 'grind') c.processing.urn = false; } addLog(c, `${v ? '完成' : '取消'}：${{ wash: '清洗排列', grind: '骨灰磨粉', urn: '入罐' }[k]}`); save(); render(); };
 
 function panelS5(c) {
-  const r = c.ret || {};
-  return `<div class="sub"><h4>① 委外紀念品子單追蹤</h4>
+  const r = c.ret || {}, rp = c.reopens?.at(-1);
+  const signMiss = [!r.method && '選擇返家方式', r.method && !r.scanAt && '交付前掃碼', r.method === '宅配' && !r.shippedAt && '寄出並通知飼主'].filter(Boolean);
+  return `${rp ? `<div class="warnbox">${ico('alert')} 本案曾於 ${nice(rp.closedAt || rp.at)} 結案，${esc(rp.by)} 在 ${nice(rp.at)} 重新開啟：${esc(rp.reason)}</div>` : ''}
+    <div class="sub"><h4>① 委外紀念品子單追蹤</h4>
       ${c.subOrders.length ? `<table><tr><th>品項</th><th>廠商</th><th>狀態</th><th></th></tr>${c.subOrders.map(o => { const i = SUB_FLOW.indexOf(o.status); return `<tr><td>${esc(o.name)}</td><td><input value="${esc(o.vendor)}" style="width:100px" onchange="A.subVendor('${c.id}','${o.id}',this.value)"></td><td><span class="badge ${o.status === '已交付' ? 'green' : 'amber'}">${o.status}</span>${o.orderedAt ? `<div class="small muted">下單 ${nice(o.orderedAt).slice(5, 10)}</div>` : ''}</td><td>${i < SUB_FLOW.length - 1 ? `<button class="btn sec sm" onclick="A.subNext('${c.id}','${o.id}')">→ ${SUB_FLOW[i + 1]}</button>` : ''}</td></tr>`; }).join('')}</table>` : '<div class="muted small">本案沒有委外紀念品</div>'}
     </div>
     <div class="sub"><h4>② 返家安排</h4>
-      <div class="row">${RET_METHODS.map(m => `<label><input type="radio" name="ret" ${r.method === m ? 'checked' : ''} onchange="A.retMethod('${c.id}','${m}')"> ${m}</label>`).join('')}</div>
+      <div class="row">${RET_METHODS.map(m => `<label><input type="radio" name="ret" ${r.method === m ? 'checked' : ''} ${r.shippedAt ? 'disabled' : ''} onchange="A.retMethod('${c.id}','${m}')"> ${m}</label>`).join('')}</div>
       ${r.method === '司機送回' ? `<div class="row" style="margin-top:8px"><input type="datetime-local" id="retStart" value="${r.start || ''}"><button class="btn sec" onclick="A.retDispatch('${c.id}')">依班表派司機</button></div>${r.driverId ? `<div class="okbox">${ico('home')} ${nice(r.start)} 由 ${staffName(r.driverId)} 送回 ${esc(c.customer.address)}</div>` : ''}` : ''}
-      ${r.method === '宅配' ? `<div class="row" style="margin-top:8px"><input placeholder="宅配單號" value="${esc(r.tracking || '')}" onchange="A.setF('${c.id}','ret.tracking',this.value)"></div>` : ''}
-      ${r.method === '自取' ? `<div class="row" style="margin-top:8px"><span class="muted small">約定取件日</span><input type="date" value="${r.date || ''}" onchange="A.setF('${c.id}','ret.date',this.value)"></div>` : ''}
+      ${r.method === '自取' ? `<div class="row" style="margin-top:8px"><span class="muted small">約定取件</span><input type="datetime-local" id="retPick" value="${r.pickAt || ''}"><button class="btn sec" onclick="A.retPickup('${c.id}')">${r.pickAt ? '改時間並通知飼主' : '通知飼主取件時間'}</button></div>${r.pickAt ? `<div class="okbox">${ico('home')} ${nice(r.pickAt)} 到店取件・${c.customer.line ? '已通知飼主' : '飼主沒有 LINE，請電話告知'}</div>` : ''}` : ''}
     </div>
-    <div class="sub"><h4>③ 簽收</h4>
-      ${c.sign?.at ? `<div class="okbox">${ico('check')} ${esc(c.sign.by)} 於 ${nice(c.sign.at)} 簽收</div>` : `<div class="row"><input id="signer" placeholder="簽收人姓名" value="${esc(c.customer.name)}"><button class="btn" ${r.method ? '' : 'disabled'} onclick="A.sign('${c.id}')">${ico('check')} 簽收</button>${r.method ? '' : whyNot(['選擇返家方式'])}</div>`}
+    <div class="sub"><h4>③ 交付前掃碼核對骨灰罐</h4>
+      ${!r.method ? '<div class="muted small">先選返家方式</div>' : r.scanAt ? `<div class="okbox">${ico('check')} ${esc(r.scanBy || '')} 於 ${nice(r.scanAt)} 核對無誤</div>`
+      : `<div class="row"><input id="retScan" class="mono" placeholder="掃描骨灰罐上的條碼" style="width:200px" onkeydown="if(event.key==='Enter')A.retScan('${c.id}')"><button class="btn" onclick="A.retScan('${c.id}')">核對</button></div>
+        <div class="small muted" style="margin-top:4px">${r.method === '宅配' ? '裝箱前' : r.method === '司機送回' ? '司機出發前' : '交給飼主前'}掃描，避免拿錯。示範用：<a href="javascript:void(0)" class="mono" onclick="document.getElementById('retScan').value='${c.code}'">${c.code}</a>（點一下填入）</div>`}
+      ${r.method === '宅配' ? `<div class="row" style="margin-top:8px"><input id="retTrack" placeholder="宅配單號" value="${esc(r.tracking || '')}" ${r.shippedAt ? 'disabled' : ''}>${r.shippedAt ? `<span class="badge green">已寄出 ${nice(r.shippedAt).slice(5)}・${c.customer.line ? '已通知飼主' : '飼主沒有 LINE，請電話告知'}</span>` : `<button class="btn sec" ${r.scanAt ? '' : 'disabled'} onclick="A.retShip('${c.id}')">寄出並通知飼主</button>${r.scanAt ? '' : whyNot(['交付前掃碼'])}`}</div>` : ''}
+    </div>
+    <div class="sub"><h4>④ ${r.method === '宅配' ? '飼主收到確認' : '簽收'}</h4>
+      ${c.sign?.at ? `<div class="okbox">${ico('check')} ${esc(c.sign.by)} 於 ${nice(c.sign.at)} ${r.method === '宅配' ? '確認收到' : '簽收'}</div>` : `<div class="row"><input id="signer" placeholder="簽收人姓名" value="${esc(c.customer.name)}"><button class="btn" ${signMiss.length ? 'disabled' : ''} onclick="A.sign('${c.id}')">${ico('check')} ${r.method === '宅配' ? '飼主已收到' : '簽收'}</button>${whyNot(signMiss)}</div>`}
       ${c.hospitalId ? `<div class="small muted" style="margin-top:6px">結案時將自動計入轉介醫院分潤：${hospital(c.hospitalId).name} ${hospital(c.hospitalId).share}% × 方案金額 ${money(planPrice(c))} = ${money(planPrice(c) * hospital(c.hospitalId).share / 100)}</div>` : ''}
     </div>`;
 }
 A.subNext = (id, oid) => { const c = getCase(id); const o = c.subOrders.find(x => x.id === oid); const i = SUB_FLOW.indexOf(o.status); o.status = SUB_FLOW[i + 1]; if (o.status === '委外製作中') o.orderedAt = nowDT(); addLog(c, `委外子單「${o.name}」→ ${o.status}`); if (o.status === '已回件') notify(c, `${c.pet.name}的「${o.name}」已完成製作。`); save(); render(); };
 A.subVendor = (id, oid, v) => { const c = getCase(id); c.subOrders.find(x => x.id === oid).vendor = v; save(); };
-A.retMethod = (id, m) => { const c = getCase(id), old = c.ret?.driverId, at = c.ret?.start; c.ret = { method: m }; addLog(c, `返家方式：${m}`); if (old) onUnassigned(c, old, ['ret'], '返家送回', at); save(); render(); };
+A.retMethod = (id, m) => { const c = getCase(id), old = c.ret?.driverId, at = c.ret?.start; if (c.ret?.shippedAt) return render(); c.ret = { method: m, scanAt: c.ret?.scanAt, scanBy: c.ret?.scanBy }; addLog(c, `返家方式：${m}`); if (old) onUnassigned(c, old, ['ret'], '返家送回', at); save(); render(); };
 A.retDispatch = id => {
   const c = getCase(id); const start = $('#retStart').value; if (!start) return toast('請選擇送回時間');
   const st = autoStaff('司機', start, fmtDT(addMin(parseDT(start), DUR.ret)), c.id, 'ret');
   if (!st) return toast('此時段沒有可派的司機');
   const old = c.ret?.driverId;
-  c.ret = { method: '司機送回', start, driverId: st.id }; addLog(c, `返家派車 ${nice(start)} → ${st.name}`);
+  c.ret = { ...c.ret, method: '司機送回', start, driverId: st.id }; addLog(c, `返家派車 ${nice(start)} → ${st.name}`);
   if (old && old !== st.id) onUnassigned(c, old, ['ret'], '返家送回', start);
   notify(c, `將於 ${nice(start)} 由 ${st.name} 送${c.pet.name}回家。`); onReturnDispatched(c); save(); render();
+};
+A.retScan = id => {
+  const c = getCase(id), scan = $('#retScan').value;
+  if (!verifyScan(c, scan)) { toast('條碼不符！這不是本案的骨灰罐', 'x'); addLog(c, `交付前掃碼失敗（輸入：${scan || '空白'}）`); onScanMismatch(c, '返家交付前', scan); save(); return; }
+  c.ret.scanAt = nowDT(); c.ret.scanBy = actor().name; addLog(c, '交付前掃碼核對骨灰罐成功'); save(); render();
+};
+A.retShip = id => {
+  const c = getCase(id), no = $('#retTrack').value.trim();
+  if (!c.ret.scanAt) return toast('請先掃碼核對骨灰罐');
+  if (!no) return toast('請填宅配單號');
+  Object.assign(c.ret, { tracking: no, shippedAt: nowDT() }); addLog(c, `宅配寄出，單號 ${no}`);
+  notify(c, `${c.pet.name}已經寄出，宅配單號 ${no}，預計 1–2 天送達。收到後請確認包裝完好，有任何問題請直接回覆我們。`); save(); render();
+};
+A.retPickup = id => {
+  const c = getCase(id), at = $('#retPick').value; if (!at) return toast('請選擇取件時間');
+  const again = !!c.ret.pickAt; c.ret.pickAt = at; addLog(c, `${again ? '改約' : '約定'}自取 ${nice(at)}`);
+  notify(c, `${again ? '取件時間已改為' : `${c.pet.name}可以回家了，已為您保留`} ${nice(at)} 到店取件，請攜帶證件。需要改時間請直接回覆 LINE。`); save(); render();
 };
 A.sign = id => { const c = getCase(id); c.sign = { at: nowDT(), by: $('#signer').value.trim() || c.customer.name }; addLog(c, `飼主簽收（${c.sign.by}）`); save(); render(); };
 
 function panelClosed(c) {
   return `<div class="okbox">已於 ${nice(c.closedAt)} 結案</div>
     <div class="kv" style="margin-top:8px"><dt>方案</dt><dd>${esc(planOf(c)?.name || '—')}</dd><dt>總收款</dt><dd>${money(paid(c))}</dd><dt>冰存天數</dt><dd>${freezerDays(c)} 天</dd>
-    <dt>醫院分潤</dt><dd>${c.share ? `${hospital(c.share.hospitalId)?.name} ${c.share.rate}% = ${money(c.share.amount)}` : '—'}</dd><dt>返家</dt><dd>${esc(c.ret?.method || '—')}</dd><dt>紀念頁</dt><dd><a href="#/p/memorial/${c.id}">開啟追思頁</a></dd></div>`;
+    <dt>醫院分潤</dt><dd>${c.share ? `${hospital(c.share.hospitalId)?.name} ${c.share.rate}% = ${money(c.share.amount)}` : '—'}</dd><dt>返家</dt><dd>${esc(c.ret?.method || '—')}</dd><dt>紀念頁</dt><dd><a href="#/p/memorial/${c.id}">開啟追思頁</a></dd></div>
+    ${c.reopens?.length ? `<div class="small muted" style="margin-top:6px">曾重新開啟：${c.reopens.map(r => `${nice(r.at)} ${esc(r.by)}（${esc(r.reason)}）`).join('；')}</div>` : ''}
+    <div class="row end" style="margin-top:8px"><span class="small muted">紀念品要重做、資料要更正時使用</span><button class="btn sec sm" ${lockAttr('reopen')} onclick="A.reopen('${c.id}')">重新開啟</button></div>`;
 }
+const REOPEN_REASONS = ['紀念品要重做或補做', '飼主要求更正資料或發票', '返家物品有問題', '誤按結案'];
+A.reopen = id => {
+  if (!guard('reopen')) return;
+  const c = getCase(id);
+  openModal(`<h2>重新開啟 ${esc(c.pet.name)}</h2><p class="muted small">案件會回到「${stage('s5').name}」，處理完再簽收結案。${c.share ? '轉介醫院分潤會先取消，重新結案時再計算。' : ''}</p>
+    <label class="fld"><span>原因</span><select id="roWhy">${REOPEN_REASONS.map(r => opt(r, r)).join('')}${opt('其他', '其他')}</select></label>
+    <label class="fld" style="margin-top:8px"><span>說明</span><textarea id="roNote" rows="2" placeholder="例如：吊墜刻字錯誤，廠商重做"></textarea></label>
+    <div class="row end" style="margin-top:12px"><button class="btn sec" onclick="closeModal()">取消</button><button class="btn" onclick="A.reopenSave('${c.id}')">重新開啟</button></div>`);
+};
+A.reopenSave = id => {
+  if (!guard('reopen')) return;
+  const c = getCase(id), why = $('#roWhy').value, note = $('#roNote').value.trim();
+  if (why === '其他' && !note) return toast('請寫下重新開啟的原因');
+  const reason = [why === '其他' ? '' : why, note].filter(Boolean).join('：');
+  reopenCase(c, reason);
+  staffNotify(c.owners.s5, { kind: 'task', title: `${c.pet.name} 重新開啟`, body: `原因：${reason}\n回到「${stage('s5').name}」，處理完再簽收結案\n案件 ${c.no}`, caseId: c.id, job: 'owner:s5' });
+  save(); closeModal(); render(); toast('已重新開啟');
+};
 
 function panelCancelled(c) {
   const x = c.cancel;
@@ -776,9 +885,11 @@ function viewCatalog() {
     <div class="page-head"><div><h1>方案與加購品</h1><div class="muted">改價格只影響之後新選的方案與加購；已建立的案件維持當時的價格</div></div></div>
     ${roBanner('price', '這頁只能檢視，價格與商城上架由店長調整。')}
     <fieldset class="plain" ${can('price') ? '' : 'disabled'}>
-    <div class="card"><h3>服務方案（依體重計價）</h3><table><tr><th>名稱</th><th>說明</th><th class="num">基本價</th><th class="num">含 kg</th><th class="num">超過每 kg</th></tr>
+    <div class="card"><h3>服務方案（依體重計價）</h3><table><tr><th>名稱</th><th>說明</th><th class="num">基本價</th><th class="num">含 kg</th><th class="num">超過每 kg</th><th class="num">告別式（分鐘）</th><th>含投影片</th></tr>
       ${S.plans.map((p, i) => `<tr><td><input value="${esc(p.name)}" onchange="A.cat('plans',${i},'name',this.value)"></td><td><input value="${esc(p.desc)}" style="width:100%" onchange="A.cat('plans',${i},'desc',this.value)"></td>
-        ${['base', 'baseKg', 'perKg'].map(k => `<td class="num"><input type="number" value="${p[k]}" style="width:90px" onchange="A.cat('plans',${i},'${k}',+this.value)"></td>`).join('')}</tr>`).join('')}</table></div>
+        ${['base', 'baseKg', 'perKg', 'cer'].map(k => `<td class="num"><input type="number" min="0" value="${p[k] ?? 0}" style="width:90px" onchange="A.cat('plans',${i},'${k}',+this.value)"></td>`).join('')}
+        <td><input type="checkbox" ${p.slides ? 'checked' : ''} onchange="A.cat('plans',${i},'slides',this.checked)"></td></tr>`).join('')}</table>
+      <p class="small muted">告別式填 0＝不含告別式。選了不含告別式的方案又要辦告別式（或反過來），系統會請你改方案並重傳報價。沒有含投影片、也沒加購投影片的案件，儀式前不用檢核投影片。</p></div>
     <div class="card"><h3>加購品 <span class="sp"></span><button class="btn sec sm" onclick="A.addAddonItem()">＋ 新增品項</button></h3>
       <div class="tscroll"><table><tr><th>圖示</th><th>名稱</th><th>分類</th><th class="num">價格</th><th>委外</th><th>廠商</th><th>商城上架</th><th>商城開放到</th></tr>
       ${S.addons.map((a, i) => `<tr><td class="nowrap">${ico(a.icon)} <select onchange="A.cat('addons',${i},'icon',this.value)">${Object.entries(ADDON_ICONS).map(([k, l]) => opt(k, l, a.icon)).join('')}</select></td><td><input value="${esc(a.name)}" onchange="A.cat('addons',${i},'name',this.value)"></td>

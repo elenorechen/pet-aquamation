@@ -86,7 +86,7 @@ function onPickupDispatched(c) {
 }
 function onCeremonyLocked(c) {
   const cer = c.ceremony;
-  notifyMany(cer.staffIds, { urgent: isSoon(cer.start), kind: 'task', title: `告別式派工：${nice(cer.start)}`, body: `${c.pet.name}・${resource(cer.hallId)?.name}\n備品：${Object.values(CHECK_ITEMS).join('、')}\n飼主 ${c.customer.name} ${c.customer.phone}`, caseId: c.id, job: 'ceremony' });
+  notifyMany(cer.staffIds, { urgent: isSoon(cer.start), kind: 'task', title: `告別式派工：${nice(cer.start)}`, body: `${c.pet.name}・${resource(cer.hallId)?.name}\n備品：${cerItems(c).map(([, l]) => l).join('、')}\n飼主 ${c.customer.name} ${c.customer.phone}`, caseId: c.id, job: 'ceremony' });
   if (c.groom && !c.groom.doneAt) staffNotify(c.groom.groomerId, { urgent: isSoon(c.groom.start), kind: 'task', title: `美容派工：${nice(c.groom.start)}`, body: `${c.pet.name}（${c.pet.species} ${c.pet.weight}kg）\n告別式在 ${nice(cer.start)}`, caseId: c.id, actions: ['open', 'groomDone', 'ack'], job: 'groom' });
 }
 function onAquaLocked(c) { staffNotify(c.aqua.techId, { urgent: isSoon(c.aqua.start), kind: 'task', title: `水化派工：${nice(c.aqua.start)}`, body: `${c.pet.name}・${resource(c.aqua.machineId)?.name}\n開始前須在現場掃碼核對（LINE 上不能代按開始）`, caseId: c.id, job: 'aqua' }); }
@@ -146,8 +146,8 @@ function jobOverdue() {
       notifyMany([c.owners.lead || staffByRole('客服')[0]?.id], { kind: 'alert', title: `潛客 ${daysBetween(c.createdAt, d)} 天未跟進：${c.pet.name}`, body: `${c.customer.name} ${c.customer.phone}`, caseId: c.id, key: `lead:${c.id}:${d}` });
     if (c.bone?.method === '線上' && c.bone.requestedAt && !c.bone.confirmedAt && !(c.bone.question && !c.bone.question.resolvedAt) && (new Date() - parseDT(c.bone.requestedAt)) / 36e5 >= 24)
       notifyMany(staffByRole('客服').map(s => s.id), { kind: 'alert', title: `飼主超過 24 小時未確認骨骼：${c.pet.name}`, body: `請致電 ${c.customer.name} ${c.customer.phone}`, caseId: c.id, key: `bone:${c.id}:${d}`, needAck: true });
-    if (c.status === 's3' && c.ceremony?.type === '告別式' && c.ceremony.start && !c.ceremony.doneAt && (parseDT(c.ceremony.start) - new Date()) / 36e5 < 36 && !Object.keys(CHECK_ITEMS).every(k => c.ceremony.checklist?.[k]))
-      notifyMany(c.ceremony.staffIds, { kind: 'alert', title: `告別式備品未檢核：${c.pet.name}`, body: `${nice(c.ceremony.start)}\n未完成：${Object.entries(CHECK_ITEMS).filter(([k]) => !c.ceremony.checklist?.[k]).map(([, v]) => v).join('、')}`, caseId: c.id, key: `chk:${c.id}:${d}` });
+    if (c.status === 's3' && c.ceremony?.type === '告別式' && c.ceremony.start && !c.ceremony.doneAt && (parseDT(c.ceremony.start) - new Date()) / 36e5 < 36 && !cerChecked(c))
+      notifyMany(c.ceremony.staffIds, { kind: 'alert', title: `告別式備品未檢核：${c.pet.name}`, body: `${nice(c.ceremony.start)}\n未完成：${cerItems(c).filter(([k]) => !c.ceremony.checklist?.[k]).map(([, v]) => v).join('、')}`, caseId: c.id, key: `chk:${c.id}:${d}` });
     c.subOrders.forEach(o => {
       if (o.status !== '已交付' && o.orderedAt && daysBetween(o.orderedAt, d) >= 5)
         notifyMany([c.owners.s5, ...staffByRole('精工').map(s => s.id)], { kind: 'alert', title: `委外子單逾期：${o.name}`, body: `${c.pet.name}・${o.vendor}・已 ${daysBetween(o.orderedAt, d)} 天（${o.status}）`, caseId: c.id, key: `sub:${o.id}:${d}` });

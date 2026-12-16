@@ -10,7 +10,15 @@ function portalShell(active, inner) {
     ${nav.map(([k, l]) => `<a href="#/p/${k}" class="${active === k ? 'on' : ''}">${l}</a>`).join('')}</div>${inner}
     <p class="small muted" style="text-align:center;margin-top:40px">這是飼主看到的前台示範頁面（品牌名稱為暫定）</p></div>`;
 }
-const portalAuthed = id => sessionStorage.getItem('portal_' + id) === '1';
+/** 進度頁登入：這次瀏覽（session）或飼主選擇「在這台裝置記住我」（存在飼主自己的瀏覽器） */
+const TRACK_KEY = 'aqua-track';
+const remembered = () => { try { return JSON.parse(localStorage.getItem(TRACK_KEY)) || []; } catch (e) { return []; } };
+const portalAuthed = id => sessionStorage.getItem('portal_' + id) === '1' || remembered().includes(id);
+function portalLogin(id, keep) {
+  sessionStorage.setItem('portal_' + id, '1');
+  if (keep && !remembered().includes(id)) localStorage.setItem(TRACK_KEY, JSON.stringify([...remembered(), id]));
+}
+P.forget = id => { localStorage.setItem(TRACK_KEY, JSON.stringify(remembered().filter(x => x !== id))); sessionStorage.removeItem('portal_' + id); toast('已從這台裝置登出'); location.hash = '#/p/track'; render(); };
 
 function pHome() {
   const flow = STAGES.slice(1, 6);
@@ -77,32 +85,55 @@ P.submit = () => {
     ks.forEach(k => { const el = f[k]; el.classList.add('bad'); el.setAttribute('aria-invalid', 'true'); el.closest('label').insertAdjacentHTML('beforeend', `<span class="ferr">${errs[k]}</span>`); });
     f[ks[0]].focus(); return;
   }
-  // 先了解方案的飼主，寶貝可能還在身邊：離世日留空，轉單時再確認
-  const c = newCase({ source: '官網', hospitalId: f.hospital.value, note: (book ? '【需要盡快接體】' : '') + v('note'), consentAt: nowDT(),
-    customer: { name: v('cname'), phone, line: v('line'), address: v('address') },
-    pet: { name: v('pname'), species: f.species.value, breed: '', weight: w, birth: '', passed: book ? today() : '' } });
-  addLog(c, `官網表單進線（${book ? '需盡快接體' : '先了解方案'}），已同意個資使用說明`, '飼主');
-  S.cases.push(c); onNewLead(c); save();
+  // 同一支電話、同一隻寶貝還在潛客名單（例如先在 LINE 問過）：補進原本那筆，不另外開一筆
+  let c = S.cases.find(x => x.status === 'lead' && normPhone(x.customer.phone) === phone && (!x.pet.name || x.pet.name === v('pname')));
+  if (c) {
+    const fill = (o, k, val) => { if (val && !o[k]) o[k] = val; };
+    fill(c.customer, 'name', v('cname')); fill(c.customer, 'line', v('line')); fill(c.customer, 'address', v('address'));
+    fill(c.pet, 'weight', w); fill(c, 'hospitalId', f.hospital.value); c.consentAt ||= nowDT();
+    if (book) c.pet.passed ||= today();
+    c.note = [c.note, (book ? '【需要盡快接體】' : '') + (v('note') ? '官網再次留言：' + v('note') : book ? '官網再次留言' : '')].filter(Boolean).join('\n');
+    addLog(c, `飼主再次從官網留言（${book ? '需盡快接體' : '先了解方案'}），合併到原本的潛客`, '飼主');
+    notifyMany(staffByRole('客服').map(s => s.id), { urgent: true, kind: 'task', title: `飼主再次留言：${c.pet.name}`, body: `${c.customer.name} ${c.customer.phone}${book ? '\n需要盡快接體' : ''}\n${v('note')}`, caseId: c.id });
+  } else {
+    // 先了解方案的飼主，寶貝可能還在身邊：離世日留空，轉單時再確認
+    const prev = samePhone(phone);
+    c = newCase({ source: '官網', hospitalId: f.hospital.value, note: (book ? '【需要盡快接體】' : '') + v('note'), consentAt: nowDT(),
+      customer: { name: v('cname'), phone, line: v('line'), address: v('address') },
+      pet: { name: v('pname'), species: f.species.value, breed: '', weight: w, birth: '', passed: book ? today() : '' } });
+    addLog(c, `官網表單進線（${book ? '需盡快接體' : '先了解方案'}），已同意個資使用說明`, '飼主');
+    if (prev.length) addLog(c, `同一支電話之前有：${prev.map(x => `${x.pet.name}（${x.no || '潛客'}）`).join('、')}`, '系統');
+    S.cases.push(c); onNewLead(c);
+  }
+  if (c.customer.line) notify(c, `已收到${c.pet.name}的諮詢，專人會在 30 分鐘內與您聯繫。之後可以在官網「案件進度查詢」用寶貝的名字和手機查看。`);
+  portalLogin(c.id, false); save();
   f.reset(); P.intent();
-  $('#pDone').innerHTML = `<div class="okbox" style="margin-top:12px">已收到${esc(c.pet.name)}的資料。專人會在 30 分鐘內${c.customer.line ? '以 LINE 或電話' : '以電話'}與您聯繫${book ? '，安排接體' : ''}。</div>`;
+  $('#pDone').innerHTML = `<div class="okbox" style="margin-top:12px">已收到${esc(c.pet.name)}的資料。專人會在 30 分鐘內${c.customer.line ? '以 LINE 或電話' : '以電話'}與您聯繫${book ? '，安排接體' : ''}。
+    <div style="margin-top:6px">之後可以到「案件進度查詢」，用寶貝的名字「${esc(c.pet.name)}」和手機查看進度；正式建檔後，也會${c.customer.line ? '在 LINE ' : ''}給您案件編號。</div>
+    <div class="row end" style="margin-top:8px"><a class="btn pbtn sm" href="#/p/case/${c.id}">查看進度</a></div></div>`;
 };
 
 function pTrack() {
+  const mine = remembered().map(getCase).filter(Boolean);
   return portalShell('track', `<div class="pcard" style="max-width:480px;margin:0 auto">
-    <h2>案件進度查詢</h2><p class="muted">請輸入 LINE 通知中的案件編號與您的手機號碼。</p>
+    <h2>案件進度查詢</h2>
+    ${mine.length ? `<div class="sub" style="margin-bottom:12px"><h4>這台裝置記住的</h4>${mine.map(c => `<div class="row" style="padding:4px 0"><a class="btn pbtn ghost sm" href="#/p/case/${c.id}">${esc(c.pet.name)} 的旅程</a><span class="sp"></span><a href="javascript:void(0)" class="small" onclick="P.forget('${c.id}')">登出</a></div>`).join('')}</div>` : ''}
+    <p class="muted">請輸入 LINE 通知中的案件編號（還沒收到編號，填寶貝的名字也可以）與您的手機號碼。</p>
     <form onsubmit="event.preventDefault();P.track()">
-      <label class="fld"><span>案件編號</span><input id="tNo" class="mono" placeholder="PA-20261202-001" autocomplete="off"></label>
+      <label class="fld"><span>案件編號或寶貝的名字</span><input id="tNo" placeholder="PA-20261202-001 或 球球" autocomplete="off"></label>
       <label class="fld" style="margin-top:8px"><span>手機號碼</span><input id="tPhone" type="tel" inputmode="numeric" placeholder="0912345678"></label>
+      <label class="consent"><input type="checkbox" id="tKeep" checked> 在這台裝置記住我（公用電腦請取消勾選）</label>
       <div class="row end" style="margin-top:12px"><button class="btn pbtn">查詢</button></div>
     </form><div id="tErr"></div>
     <p class="small muted" style="margin-top:12px">找不到案件編號？直接在 LINE 問我們就可以。</p>
     <p class="small muted">（示範：可從後台案件頁的「飼主進度頁」直接開啟）</p></div>`);
 }
 P.track = () => {
-  const no = normCode($('#tNo').value), ph = $('#tPhone').value.replace(/\D/g, '');
-  const c = S.cases.find(x => x.no && (normCode(x.no) === no || x.code === no) && x.customer.phone.replace(/\D/g, '') === ph);
-  if (!c) { $('#tErr').innerHTML = '<div class="errbox" style="margin-top:10px">查無資料，請確認編號與手機是否正確。</div>'; return; }
-  sessionStorage.setItem('portal_' + c.id, '1'); location.hash = '#/p/case/' + c.id;
+  const raw = $('#tNo').value.trim(), no = normCode(raw), ph = normPhone($('#tPhone').value);
+  const hit = x => (x.no && (normCode(x.no) === no || x.code === no)) || (raw && x.pet.name.trim() === raw);
+  const c = ph && S.cases.filter(x => normPhone(x.customer.phone) === ph && hit(x)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  if (!c) { $('#tErr').innerHTML = '<div class="errbox" style="margin-top:10px">查無資料，請確認編號（或寶貝的名字）與手機是否正確。</div>'; return; }
+  portalLogin(c.id, $('#tKeep').checked); location.hash = '#/p/case/' + c.id;
 };
 
 const SHOP_HINT = { body: '水化開始前可訂', ceremony: '告別式前可訂' };
@@ -118,7 +149,7 @@ function pCase(id) {
   const fig = p => `<figure onclick="P.zoom('${c.id}','${p.id}')"><img src="${p.src}" alt=""><figcaption>${esc(p.caption)}</figcaption></figure>`;
   return portalShell('track', `
     <div class="pcard">
-      <div class="row"><h2 style="margin:0">${esc(c.pet.name)} 的旅程</h2><span class="sp"></span><span class="mono muted">${c.no}</span></div>
+      <div class="row"><h2 style="margin:0">${esc(c.pet.name)} 的旅程</h2><span class="sp"></span><span class="mono muted">${c.no || '諮詢中'}</span>${remembered().includes(c.id) ? `<a href="javascript:void(0)" class="small" style="margin-left:10px" onclick="P.forget('${c.id}')">登出這台裝置</a>` : ''}</div>
       ${c.status === 'cancelled' ? '' : `<div class="p-steps">${steps.map(s => { const i = stageIdx(s.key); return `<div class="${i < si ? 'done' : i === si ? 'cur' : ''}">${s.ownerShort}</div>`; }).join('')}</div>`}
       <div class="infobox" style="background:#f6efe6;color:#5a4a3a">目前：<b>${ownerStage(c.status)}</b>${pStatusLine(c)}</div>
     </div>
@@ -131,21 +162,50 @@ function pCase(id) {
       <div class="pcard"><h3>${ico('camera')} 照片</h3>${c.photos.length ? `<div class="photos">${c.photos.map(fig).join('')}</div>` : '<div class="muted small">照片上傳後會出現在這裡</div>'}</div>
     </div>
     <div class="pcard"><h3>${ico('receipt')} 費用明細</h3>
-      <table>${billItems(c).map(i => `<tr><td>${esc(i.name)}</td><td class="num">${money(i.amt)}</td></tr>`).join('')}<tr><th>合計</th><th class="num">${money(billTotal(c))}</th></tr><tr><td>已付款</td><td class="num">${money(paid(c))}</td></tr></table>
-      ${c.invoices.length ? `<div class="small muted" style="margin-top:6px">電子發票：${c.invoices.map(i => i.no).join('、')}</div>` : ''}</div>
-    ${!isDone(c) && shop.length ? `<div class="pcard"><h3>${ico('candle')} 遠距祝福商城</h3><p class="muted small">無法親自到場也能為${esc(c.pet.name)}送上心意。紙紮由我們代為焚化，紀念品完成後隨骨灰一同返家。</p>
+      ${c.planId && c.status !== 'lead' ? `<table>${billItems(c).map(i => `<tr><td>${esc(i.name)}</td><td class="num">${money(i.amt)}</td></tr>`).join('')}<tr><th>合計</th><th class="num">${money(billTotal(c))}</th></tr><tr><td>已付款</td><td class="num">${money(paid(c))}</td></tr></table>
+      ${c.invoices.length ? `<div class="small muted" style="margin-top:6px">電子發票：${c.invoices.map(i => i.no).join('、')}</div>` : ''}${pDue(c)}` : '<div class="muted small">專人與您確認方案後，費用會顯示在這裡。</div>'}</div>
+    ${!isDone(c) && c.status !== 'lead' && shop.length ? `<div class="pcard"><h3>${ico('candle')} 遠距祝福商城</h3><p class="muted small">無法親自到場也能為${esc(c.pet.name)}送上心意。紙紮由我們代為焚化，紀念品完成後隨骨灰一同返家。</p>
       <div class="shop">${shop.map(({ a, why }) => `<div class="it ${why ? 'off' : ''}"><div class="ico">${ico(a.icon || 'gift')}</div><b>${esc(a.name)}</b><div class="small muted">${a.cat}</div><div style="margin:6px 0">${money(a.price)}</div>
         ${why ? `<div class="small muted">${why}</div>` : `<button class="btn pbtn sm" onclick="P.buy('${c.id}','${a.id}')">送出心意</button>${SHOP_HINT[shopWhen(a)] ? `<div class="small muted" style="margin-top:4px">${SHOP_HINT[shopWhen(a)]}</div>` : ''}`}</div>`).join('')}</div></div>` : ''}
-    <div class="pcard"><h3>${ico('heart')} 追思紀念頁</h3><p class="muted">親友可以在這裡為${esc(c.pet.name)}留言。您可以換上喜歡的封面照片，也可以隱藏不想公開的留言。</p>
-      ${pend ? `<div class="infobox">有 ${pend} 則新留言等您同意</div>` : ''}<a class="btn pbtn ghost" href="#/p/memorial/${c.id}">開啟紀念頁</a></div>`);
+    ${c.status === 'lead' ? '' : `<div class="pcard"><h3>${ico('heart')} 追思紀念頁</h3><p class="muted">親友可以在這裡為${esc(c.pet.name)}留言。您可以換上喜歡的封面照片，也可以隱藏不想公開的留言。</p>
+      ${pend ? `<div class="infobox">有 ${pend} 則新留言等您同意</div>` : ''}<a class="btn pbtn ghost" href="#/p/memorial/${c.id}">開啟紀念頁</a></div>`}`);
 }
+/** 還沒付的錢：什麼時候要付、怎麼付 */
+function pDue(c) {
+  const d = due(c);
+  if (d <= 0 || isDone(c) || ['lead', 's1'].includes(c.status)) return '';
+  const when = c.ceremony?.type === '不儀式' ? '不舉行儀式的話，請在水化前完成付款，我們才會安排水化時間。' : c.ceremony?.type === '告別式' ? '可以在告別式當天付款，也可以先在線上付款。' : '服務期間都可以付款。';
+  return `<div class="infobox" style="margin-top:10px">尚未付款 <b>${money(d)}</b>。${quoteChanged(c) ? '費用有更新，請先在 LINE 回覆確認新的報價，之後就可以付款。' : when}
+    ${quoteChanged(c) ? '' : `<div class="row end" style="margin-top:8px"><button class="btn pbtn sm" onclick="P.payDue('${c.id}')">LINE Pay 付款 ${money(d)}</button></div>`}
+    <div class="small muted" style="margin-top:4px">也可以轉帳、到店刷卡或付現，在 LINE 告訴我們就好。</div></div>`;
+}
+P.payDue = id => {
+  const c = getCase(id); if (!portalAuthed(id)) return;
+  openModal(`<h2>付款 ${money(due(c))}</h2><p>${esc(c.pet.name)}的服務費用，付款後會開立電子發票，並傳到您的 LINE。</p>
+    <label class="fld"><span>手機條碼載具（選填）</span><input id="pdCarrier" class="mono" placeholder="/ABC1234"></label>
+    <div class="row end" style="margin-top:12px"><button class="btn pbtn ghost" onclick="closeModal()">取消</button><button class="btn pbtn" onclick="P.payDueGo('${c.id}')">LINE Pay 付款（模擬）</button></div>`);
+};
+P.payDueGo = id => {
+  const c = getCase(id), d = due(c), carrier = $('#pdCarrier')?.value.trim() || ''; closeModal();
+  if (!portalAuthed(id) || d <= 0 || quoteChanged(c) || isDone(c)) return render();
+  const inv = takePayment(c, { amount: d, method: 'LINE Pay', carrier, online: true });
+  notify(c, `已收到您的付款 ${money(d)}，電子發票 ${inv.no} 已開立。謝謝您。`);
+  onOwnerAction(c, `飼主在進度頁以 LINE Pay 付清 ${money(d)}（發票 ${inv.no}）`); save(); render(); toast('付款完成，謝謝您');
+};
 function pStatusLine(c) {
   const s = c.status;
+  if (s === 'lead') return '・專人會盡快與您聯繫，確認方案後就會正式建檔';
   if (s === 's1') return '・專人正在為您準備報價';
   if (s === 's2') return c.freezer?.inAt ? `・已安置於冰櫃（第 ${freezerDays(c)} 天）` : c.pickup?.driverId ? `・預計 ${c.pickup.date} ${slotForOwner(c.pickup.slot)}接${esc(c.pet.name)}回來` : '・正在安排接回時間';
   if (s === 's3') return c.ceremony?.start ? `・告別式 ${nice(c.ceremony.start)}，${resource(c.ceremony.hallId)?.name}` : c.ceremony?.type === '不儀式' ? '・完成付款後會安排水化時間' : '・將與您確認告別儀式';
   if (s === 's4') return c.aqua?.doneAt ? '・水化完成，正在整理骨骼' : c.aqua?.start ? `・預計 ${nice(c.aqua.start)} 進行水化` : '・正在安排水化時段';
-  if (s === 's5') return c.ret?.method ? `・返家方式：${c.ret.method}${c.ret.start ? ' ' + nice(c.ret.start) : ''}` : '・正在準備紀念品';
+  if (s === 's5') {
+    const r = c.ret || {};
+    if (r.method === '宅配') return r.shippedAt ? `・已寄出，宅配單號 ${esc(r.tracking)}` : '・正在準備，寄出後會傳宅配單號給您';
+    if (r.method === '自取') return r.pickAt ? `・已為您保留 ${nice(r.pickAt)} 到店取件` : '・正在準備，會與您約定取件時間';
+    if (r.method === '司機送回') return r.start ? `・${nice(r.start)} 由專人送${esc(c.pet.name)}回家` : '・正在安排送回時間';
+    return '・正在準備紀念品';
+  }
   if (s === 'closed') return '';
   if (s === 'cancelled') return `・服務已取消${refunded(c) ? `，已退款 ${money(refunded(c))}` : ''}`;
   return '';
