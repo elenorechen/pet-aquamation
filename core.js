@@ -53,10 +53,13 @@ const ownerStage = k => { const s = stage(k); return s?.owner || s?.name || ''; 
 const stageIdx = k => ORDER.indexOf(k);
 
 const PICKUP_SLOTS = {
-  am: { name: '上午 09–12', start: '09:00', end: '12:00' },
-  pm: { name: '下午 13–17', start: '13:00', end: '17:00' },
-  ev: { name: '晚間 18–21', start: '18:00', end: '21:00' },
+  am: { name: '上午 09:00–12:00', start: '09:00', end: '12:00' },
+  pm: { name: '下午 13:00–17:00', start: '13:00', end: '17:00' },
+  ev: { name: '晚間 18:00–21:00', start: '18:00', end: '21:00' },
+  nt: { name: '夜間 21:00 後（待命司機）', start: '21:00', end: '23:59', night: true },
 };
+/** 給飼主看的時段說法（夜間不提「待命」） */
+const slotForOwner = k => PICKUP_SLOTS[k]?.night ? '晚間 21:00 後' : PICKUP_SLOTS[k]?.name || '';
 const ROUTE_CAP = 4;            // 司機每趟併車上限（點）
 const FREE_FREEZER_DAYS = 7;    // 冰存免費天數
 const FREEZER_FEE = 200;        // 超過後每日費用
@@ -119,17 +122,26 @@ const resource = id => S.resources.find(r => r.id === id);
 const actor = () => staff(S.actorId) || S.staff[0];
 /* ---------- 權限：依登入者的職務 ---------- */
 const PERMS = {
-  pay: { roles: ['管理者', '客服', '禮儀師'], name: '收款與開立電子發票' },
-  refund: { roles: ['管理者'], name: '取消案件、退款、作廢發票' },
-  price: { roles: ['管理者'], name: '修改價格與商城上架' },
-  staff: { roles: ['管理者'], name: '員工、職務、分潤與設備' },
-  roster: { roles: ['管理者'], name: '排班、核准劃休、補登打卡、夜間待命' },
-  delLead: { roles: ['管理者', '客服'], name: '刪除潛客' },
+  pay: { roles: ['店長', '客服', '禮儀師'], name: '收款與開立電子發票' },
+  refund: { roles: ['店長'], name: '取消案件、退款、作廢發票' },
+  price: { roles: ['店長'], name: '修改價格與商城上架' },
+  staff: { roles: ['店長'], name: '員工、職務、分潤與設備' },
+  roster: { roles: ['店長'], name: '排班、核准劃休、補登打卡、夜間待命' },
+  delLead: { roles: ['店長', '客服'], name: '刪除潛客' },
 };
 const can = k => PERMS[k].roles.includes(actor().role);
 const permNote = k => `「${PERMS[k].name}」只有${PERMS[k].roles.join('、')}可以操作`;
 /** 當天（傳日期）或該時刻（傳日期時間）是否在班；班表在 roster.js */
 const worksOn = (st, x) => x.length > 10 ? worksAt(st, x, x) : isWork(rosterCode(st, x));
+/** 還在職（leftAt＝離職生效日，那天起不再排班派工） */
+const isActive = (st, d = today()) => !!st && (!st.leftAt || d < st.leftAt);
+/** 可以接新工作的人：已設定離職日的人不再接新的負責案件 */
+const assignable = st => !!st && !st.leftAt;
+/** 冰櫃空格 */
+function freeFreezerSlots(exceptId) {
+  const used = S.cases.filter(x => x.id !== exceptId && x.freezer?.inAt && !x.freezer.outAt).map(x => x.freezer.slot);
+  return Array.from({ length: S.freezerSlots }, (_, i) => i + 1).filter(n => !used.includes(n));
+}
 
 function addLog(c, text, by) { c.log.unshift({ at: nowDT(), by: by ?? actor().name, text }); }
 /** 通知飼主（飼主 LINE 帳號）。沒有 LINE 的飼主送不到：標記起來，提醒員工改用電話告知 */
@@ -441,7 +453,8 @@ function defaultOwner(c, st) {
   if (st === 's3' && c.ceremony?.staffIds?.[0]) return c.ceremony.staffIds[0];
   if (st === 's4' && c.aqua?.techId) return c.aqua.techId;
   const role = stage(st)?.role; if (!role) return null;
-  return (S.staff.find(s => s.role === role && worksOn(s, today())) || S.staff.find(s => s.role === role))?.id || null;
+  const pool = S.staff.filter(s => s.role === role && assignable(s));
+  return (pool.find(s => worksOn(s, today())) || pool[0])?.id || null;
 }
 
 function advance(c) {
@@ -450,7 +463,7 @@ function advance(c) {
   if (next === 's5') syncSubOrders(c);
   if (next === 'closed') {
     const h = hospital(c.hospitalId);
-    if (h) { const base = planPrice(c); c.share = { hospitalId: h.id, rate: h.share, base, amount: Math.round(base * h.share / 100) }; addLog(c, `特約醫院分潤：${h.name} ${h.share}% = ${money(c.share.amount)}`, '系統'); }
+    if (h) { const base = planPrice(c); c.share = { hospitalId: h.id, rate: h.share, base, amount: Math.round(base * h.share / 100) }; addLog(c, `轉介醫院分潤：${h.name} ${h.share}% = ${money(c.share.amount)}`, '系統'); }
     c.closedAt = nowDT();
   }
   c.status = next;
@@ -495,6 +508,7 @@ function ensureCaseState() {
     if (c.ceremony?.type === '不儀式' && !c.ceremony.at) c.ceremony.at = c.payments[0]?.at || c.freezer?.outAt || null;
     c.memorial.messages.forEach(m => { m.id ??= uid(); });
   });
+  S.staff.forEach(s => { if (s.role === '管理者') s.role = '店長'; });
   // 點燈祈福不限告別式，結案前都可以點
   S.addons.forEach(a => { if (a.id === 'a7' && !a.when) a.when = 'open'; });
 }
@@ -534,7 +548,7 @@ function seed() {
       { id: 'u7', name: '吳建宏', role: '水化技師', days: [0, 1, 2, 3, 4, 5, 6] },
       { id: 'u10', name: '蔡宜蓁', role: '水化技師', days: [1, 3, 5, 6] },
       { id: 'u8', name: '周怡君', role: '精工', days: [1, 2, 3, 4, 5, 6] },
-      { id: 'u9', name: '鄭店長', role: '管理者', days: [1, 2, 3, 4, 5] },
+      { id: 'u9', name: '鄭店長', role: '店長', days: [1, 2, 3, 4, 5] },
     ],
     resources: [
       { id: 'm1', name: '水化機 A', type: 'machine' }, { id: 'm2', name: '水化機 B', type: 'machine' },

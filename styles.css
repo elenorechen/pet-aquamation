@@ -339,3 +339,24 @@ label.consent .ferr{flex-basis:100%;margin-left:22px}
 .mem-tools label.consent{margin-top:8px}
 .msgs .m.hid{opacity:.55}
 .photos figure.sel img{outline:3px solid #c9a27c;outline-offset:2px}
+/* 第四批：版面小修 */
+@media (max-width:1250px){.phone{position:static}}
+td.num,th.num{white-space:nowrap}
+table.sched td:not(:nth-child(2)){white-space:nowrap}
+.badge.wrap{white-space:normal;text-align:left;line-height:1.4}
+.why{font-size:12px;color:var(--amber);margin:0 8px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:13px;padding:4px 12px;border-radius:99px;border:1px solid var(--line);background:var(--surface);color:var(--ink);text-decoration:none;border-top:3px solid var(--c,var(--line))}
+.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.board.one{grid-template-columns:minmax(0,1fr);overflow:visible}
+.board.one .col{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;align-content:start}
+.board.one .col>.col-h,.board.one .col>.empty,.board.one .col>.small{grid-column:1/-1}
+.board.one .ccard{margin-bottom:0}
+.att-sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
+.att-t{display:block;text-decoration:none;color:var(--ink);background:var(--bg);border-radius:10px;padding:8px 10px}
+.att-t .l{font-size:12px;color:var(--muted)} .att-t .v{font-size:20px;font-weight:700}
+.att-t.warn{background:var(--amber-soft)} .att-t.warn .v{color:var(--amber)}
+b.red{color:var(--red)}
+tr.off td{opacity:.55}
+th{white-space:nowrap}
+.tscroll{overflow-x:auto}

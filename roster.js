@@ -14,7 +14,7 @@ const SHIFTS = {
   早: { name: '早班', start: '08:00', end: '17:00', work: true },
   晚: { name: '晚班', start: '12:00', end: '21:00', work: true },
   夜: { name: '夜班（舊）', start: '21:00', end: '08:00', work: true, oncall: true },   // 舊資料；夜間待命改為 S.oncall 疊在白天班上
-  例: { name: '例假' }, 休: { name: '休息日' }, 特: { name: '特休' }, 假: { name: '請假' },
+  例: { name: '例假' }, 休: { name: '休息日' }, 特: { name: '特休' }, 假: { name: '請假' }, 離: { name: '已離職' },
   班: { name: '固定班（舊）', start: '08:00', end: '21:00', work: true },   // 尚未排月班表時的退路
 };
 const BRUSH_CODES = ['早', '晚', '例', '休', '特', '假'];
@@ -36,6 +36,7 @@ const monShift = (m, k) => { const d = new Date(+m.slice(0, 4), +m.slice(5, 7) -
 const dowMon = d => (parseDate(d).getDay() + 6) % 7;   // 週一 = 0
 
 function rosterCode(st, date) {
+  if (st.leftAt && date >= st.leftAt) return '離';
   const c = S.roster?.[st.id]?.[date];
   if (c) return c;
   return st.days?.includes(parseDate(date).getDay()) ? '班' : '休';
@@ -45,6 +46,7 @@ function worksAt(st, start, end) {
   const date = start.slice(0, 10), code = rosterCode(st, date), sh = SHIFTS[code];
   if (!sh?.work) return false;
   const s = start.slice(11, 16) || sh.start, e = (end || start).slice(11, 16) || s;
+  if (s >= '21:00' && isOncall(st.id, date)) return true;   // 白天班的人當晚排夜間待命：21:00 後可以派
   if (sh.oncall) return s >= sh.start;               // 夜間待命：當晚 21:00 之後
   return s >= sh.start && e <= sh.end && (end || start).slice(0, 10) === date;
 }
@@ -82,7 +84,7 @@ function ensureRosterMonths(fresh = false) {
 function dutySince(sid, now = new Date()) {
   const st = staff(sid); if (!st) return null;
   const d = fmtDate(now), t = fmtDT(now), sh = SHIFTS[rosterCode(st, d)], h = now.getHours();
-  if (sh?.work && !sh.oncall && worksAt(st, t, t)) return parseDT(`${d}T${sh.start}`);
+  if (h < 21 && sh?.work && !sh.oncall && worksAt(st, t, t)) return parseDT(`${d}T${sh.start}`);
   if (h >= 21 && isOncall(sid, d)) return parseDT(`${d}T21:00`);
   const y = fmtDate(addDays(now, -1));
   if (h < 8 && isOncall(sid, y)) return parseDT(`${y}T21:00`);
@@ -101,9 +103,11 @@ function autoRoster(month) {
   const leave = {};
   S.leaveReqs.filter(r => r.status === 'approved' && monthOf(r.date) === month).forEach(r => { (leave[r.staffId] ??= {})[r.date] = r.type; });
   // 第一次排這個月：之前手動標的休假（例如提前請的特休）保留下來
-  if (!S.rostered[month]) S.staff.forEach(s => dates.forEach(d => { const c = S.roster[s.id]?.[d]; if (c && !isWork(c)) (leave[s.id] ??= {})[d] ??= c; }));
-  const byRole = {}; S.staff.forEach(s => (byRole[s.role] ??= []).push(s));
-  const off = {}; S.staff.forEach(s => { off[s.id] = {}; });
+  // 月初前就離職的人不排
+  const crew = S.staff.filter(s => !s.leftAt || s.leftAt > dates[0]);
+  if (!S.rostered[month]) crew.forEach(s => dates.forEach(d => { const c = S.roster[s.id]?.[d]; if (c && !isWork(c)) (leave[s.id] ??= {})[d] ??= c; }));
+  const byRole = {}; crew.forEach(s => (byRole[s.role] ??= []).push(s));
+  const off = {}; crew.forEach(s => { off[s.id] = {}; });
   const weeks = []; dates.forEach(d => { if (!weeks.length || dowMon(d) === 0) weeks.push([]); weeks.at(-1).push(d); });
   const base = Math.round((parseDate(dates[0]) - parseDate('2026-01-05')) / 6048e5);   // 跨月延續輪替
   const prevDates = monthDates(monShift(month, -1)).slice(-7);
@@ -113,7 +117,7 @@ function autoRoster(month) {
     if (mine.length) return mine.at(-1);
     return prevDates.filter(x => S.roster[sid]?.[x] && !isWork(S.roster[sid][x])).at(-1) || null;
   };
-  S.staff.forEach((st, si) => weeks.forEach((wk, wi) => {
+  crew.forEach((st, si) => weeks.forEach((wk, wi) => {
     const need = wk.length >= 5 ? 2 : wk.length >= 3 ? 1 : 0;
     const picked = [];
     wk.forEach(d => { const lv = leave[st.id]?.[d]; if (lv) { off[st.id][d] = lv; if (lv === '休' || lv === '例') picked.push(d); } });
@@ -206,7 +210,7 @@ function rosterIssues(month) {
       if (run === 7) out.push({ type: 'law', date: d, sid: st.id, msg: `${st.name} 連續上班超過 6 天（到 ${d.slice(5)}）` });
     });
     const weeks = []; dates.forEach(d => { if (!weeks.length || dowMon(d) === 0) weeks.push([]); weeks.at(-1).push(d); });
-    weeks.filter(w => w.length === 7).forEach(w => {
+    weeks.filter(w => w.length === 7 && !w.includes(st.leftAt) && !(st.leftAt && w[0] >= st.leftAt)).forEach(w => {   // 離職那週起不檢查
       const codes = w.map(d => rosterCode(st, d));
       if (!codes.includes('例')) out.push({ type: 'law', date: w[0], sid: st.id, msg: `${st.name} ${w[0].slice(5)} 那週沒有例假` });
       else if (codes.filter(c => c === '例' || c === '休').length < 2) out.push({ type: 'law', date: w[0], sid: st.id, msg: `${st.name} ${w[0].slice(5)} 那週沒有休息日` });
@@ -273,12 +277,45 @@ function reassignDay(sid, date, onlyUnfit = false) {
 function unfitJobs(sid, date, code) {
   const st = staff(sid), sh = SHIFTS[code];
   return events().filter(e => e.start.startsWith(date) && e.staff.includes(sid) && parseDT(e.start) > new Date())
+    .filter(e => !(e.start.slice(11, 16) >= '21:00' && isOncall(sid, date)))   // 夜間待命的工作不受白天班別影響
     .filter(e => !sh.work || e.start.slice(11, 16) < sh.start || e.end.slice(11, 16) > sh.end || e.end.slice(0, 10) !== date);
 }
+/* ---------- 員工離職：設定生效日，之後的派工、夜間待命、負責案件全部轉出 ---------- */
+function staffLeaveImpact(sid, leftAt) {
+  return {
+    jobs: events().filter(e => e.staff.includes(sid) && e.start.slice(0, 10) >= leftAt),
+    oncall: Object.keys(S.oncall || {}).filter(d => d >= leftAt && isOncall(sid, d)).sort(),
+    owned: S.cases.filter(c => !isDone(c) && Object.entries(c.owners || {}).some(([k, v]) => v === sid && stageIdx(k) >= stageIdx(c.status))),
+    tasks: S.staffMsgs.filter(m => m.to === sid && pendingAck(m)).length,
+  };
+}
+function deactivateStaff(sid, leftAt) {
+  const st = staff(sid), im = staffLeaveImpact(sid, leftAt), done = [], fail = [];
+  st.leftAt = leftAt; st.leftBy = actor().id; st.leftSetAt = nowDT();
+  im.oncall.forEach(d => fixOncall(d));   // 先換夜間待命，夜間接體才派得出去
+  [...new Set(im.jobs.map(e => e.start.slice(0, 10)))].sort().forEach(d => { const r = reassignDay(sid, d); done.push(...r.done); fail.push(...r.fail); });
+  // 負責的案件（含之後階段預設的負責人）交給同職務的其他人
+  im.owned.forEach(c => Object.entries(c.owners).forEach(([k, v]) => {
+    if (v !== sid || stageIdx(k) < stageIdx(c.status)) return;
+    const d0 = defaultOwner(c, k), pool = S.staff.filter(s => s.role === stage(k).role && assignable(s));
+    const o = d0 && d0 !== sid && assignable(staff(d0)) ? d0 : (pool.find(s => worksOn(s, today())) || pool[0])?.id || null;
+    c.owners[k] = o;
+    addLog(c, `${st.name} 離職，${stage(k).name}負責人改為 ${staffName(c.owners[k]) || '（待指派）'}`, '系統');
+    if (k === c.status && c.owners[k]) onOwnerChange(c, c.owners[k]);
+    if (c.owners[k]) done.push(`負責・${c.pet.name}（${stage(k).short}）→ ${staffName(c.owners[k])}`); else fail.push(`負責・${c.pet.name}（${stage(k).short}）`);
+  }));
+  // 還沒按收到的任務、還沒核准的劃休一併關掉
+  S.staffMsgs.forEach(m => { if (m.to === sid && pendingAck(m)) m.voidAt = nowDT(); });
+  S.leaveReqs.forEach(r => { if (r.staffId === sid && r.status === 'pending' && r.date >= leftAt) { r.status = 'rejected'; r.by = actor().id; r.decidedAt = nowDT(); r.note = '已離職'; } });
+  if (fail.length) notifyMany(managers().map(m => m.id), { kind: 'alert', title: `${st.name} 離職：${fail.length} 件沒有人可以接`, body: fail.join('\n') + '\n請手動指派或調整班表', needAck: true });
+  return { done, fail };
+}
+function reactivateStaff(sid) { const st = staff(sid); delete st.leftAt; delete st.leftBy; delete st.leftSetAt; }
+
 function setLeave(sid, date, code) {
   (S.roster[sid] ??= {})[date] = code;
+  fixOncall(date);   // 先換夜間待命，夜間接體才派得出去
   const r = reassignDay(sid, date);
-  fixOncall(date);
   if (r.fail.length) notifyMany(managers().map(m => m.id), { kind: 'alert', title: `改派失敗 ${r.fail.length} 件（${staffName(sid)} ${date.slice(5)} 請假）`, body: r.fail.join('\n') + '\n請手動調整班表或時段', needAck: true });
   return r;
 }
@@ -501,7 +538,7 @@ function seedMissingOut() {
   for (let k = 1; k <= 10 && picks.length < 2; k++) {
     const d = dayOffset(-k);
     if (monthOf(d) !== monthOf(d0)) break;
-    const p = S.punches.filter(p => !p.callout && p.via === 'LINE' && p.type === 'out' && p.at.startsWith(d) && staff(p.staffId)?.role !== '管理者' && !picks.some(x => x.staffId === p.staffId))[k % 3];
+    const p = S.punches.filter(p => !p.callout && p.via === 'LINE' && p.type === 'out' && p.at.startsWith(d) && staff(p.staffId)?.role !== '店長' && !picks.some(x => x.staffId === p.staffId))[k % 3];
     if (p) picks.push(p);
   }
   S.punches = S.punches.filter(p => !picks.includes(p));

@@ -28,8 +28,8 @@ function ensureNotifyState() {
 /** 12 小時內（或已過）要開始 */
 const isSoon = (dt, h = 12) => dt && parseDT(dt) - new Date() < h * 36e5;
 
-const staffByRole = role => { const on = S.staff.filter(s => s.role === role && worksOn(s, today())); return on.length ? on : S.staff.filter(s => s.role === role); };
-const managers = () => S.staff.filter(s => s.role === '管理者');
+const staffByRole = role => { const all = S.staff.filter(s => s.role === role && isActive(s)), on = all.filter(s => worksOn(s, today())); return on.length ? on : all; };
+const managers = () => S.staff.filter(s => s.role === '店長' && isActive(s));
 /** 還等著員工按「收到」（案件取消後，相關任務會關閉） */
 const pendingAck = m => m.needAck && !m.ackAt && !m.voidAt;
 

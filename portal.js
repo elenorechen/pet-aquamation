@@ -142,7 +142,7 @@ function pCase(id) {
 function pStatusLine(c) {
   const s = c.status;
   if (s === 's1') return '・專人正在為您準備報價';
-  if (s === 's2') return c.freezer?.inAt ? `・已安置於冰櫃（第 ${freezerDays(c)} 天）` : c.pickup?.driverId ? `・預計 ${c.pickup.date} ${PICKUP_SLOTS[c.pickup.slot].name}接${esc(c.pet.name)}回來` : '・正在安排接回時間';
+  if (s === 's2') return c.freezer?.inAt ? `・已安置於冰櫃（第 ${freezerDays(c)} 天）` : c.pickup?.driverId ? `・預計 ${c.pickup.date} ${slotForOwner(c.pickup.slot)}接${esc(c.pet.name)}回來` : '・正在安排接回時間';
   if (s === 's3') return c.ceremony?.start ? `・告別式 ${nice(c.ceremony.start)}，${resource(c.ceremony.hallId)?.name}` : c.ceremony?.type === '不儀式' ? '・完成付款後會安排水化時間' : '・將與您確認告別儀式';
   if (s === 's4') return c.aqua?.doneAt ? '・水化完成，正在整理骨骼' : c.aqua?.start ? `・預計 ${nice(c.aqua.start)} 進行水化` : '・正在安排水化時段';
   if (s === 's5') return c.ret?.method ? `・返家方式：${c.ret.method}${c.ret.start ? ' ' + nice(c.ret.start) : ''}` : '・正在準備紀念品';
@@ -263,9 +263,9 @@ function render() {
   document.body.dataset.mode = portal ? 'portal' : 'admin';
   let html;
   if (portal) html = ({ home: pHome, consult: pConsult, track: pTrack, case: () => pCase(cc), memorial: () => pMemorial(cc) }[b] || pHome)();
-  else html = ({ dash: viewDash, board: viewBoard, new: viewNew, case: () => viewCase(b), calendar: viewCalendar, customers: viewCustomers, catalog: viewCatalog, reports: viewReports, settings: viewSettings, line: () => viewLine(b), roster: viewRoster }[a] || viewDash)();
+  else html = ({ dash: viewDash, board: () => viewBoard(b), new: viewNew, case: () => viewCase(b), calendar: viewCalendar, customers: viewCustomers, catalog: viewCatalog, reports: viewReports, settings: viewSettings, line: () => viewLine(b), roster: viewRoster }[a] || viewDash)();
   $('#app').innerHTML = html;
-  $('#actor').innerHTML = S.staff.map(s => opt(s.id, `${s.name}（${s.role}）`, S.actorId)).join('');
+  $('#actor').innerHTML = S.staff.filter(s => isActive(s) || s.id === S.actorId).map(s => opt(s.id, `${s.name}（${s.role}）`, S.actorId)).join('');
   updateBell();
   const pb = $('#phBody'); if (pb) pb.scrollTop = pb.scrollHeight;
 }
