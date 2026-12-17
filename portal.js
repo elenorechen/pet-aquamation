@@ -5,7 +5,7 @@
 const P = {};
 
 function portalShell(active, inner) {
-  const nav = [['home', '首頁'], ['consult', '線上諮詢預約'], ['track', '案件進度查詢']];
+  const nav = [['home', '首頁'], ['consult', '線上諮詢'], ['track', '查詢進度']];
   return `<div class="portal"><div class="p-nav"><span class="logo">${ico('leaf')} 安息水化・寵物生命紀念</span><span class="sp"></span>
     ${nav.map(([k, l]) => `<a href="#/p/${k}" class="${active === k ? 'on' : ''}">${l}</a>`).join('')}</div>${inner}
     <p class="small muted" style="text-align:center;margin-top:40px">這是飼主看到的前台示範頁面（品牌名稱為暫定）</p></div>`;
@@ -147,35 +147,39 @@ function pCase(id) {
   const bp = bonePhotos(c), q = c.bone?.question;
   const pend = c.memorial.messages.filter(m => m.pending).length;
   const fig = p => `<figure onclick="P.zoom('${c.id}','${p.id}')"><img src="${p.src}" alt=""><figcaption>${esc(p.caption)}</figcaption></figure>`;
+  const news = c.notices.slice().reverse(), dueBox = pDue(c), billed = c.planId && c.status !== 'lead';
+  const msg = n => `<div class="msg">${esc(n.msg)}<div class="w">${nice(n.at)}</div></div>`;
   return portalShell('track', `
-    <div class="pcard">
-      <div class="row"><h2 style="margin:0">${esc(c.pet.name)} 的旅程</h2><span class="sp"></span><span class="mono muted">${c.no || '諮詢中'}</span>${remembered().includes(c.id) ? `<a href="javascript:void(0)" class="small" style="margin-left:10px" onclick="P.forget('${c.id}')">登出這台裝置</a>` : ''}</div>
+    <div class="pcard now-card">
+      <div class="row"><h2 style="margin:0">${esc(c.pet.name)}</h2><span class="sp"></span><span class="mono muted small">${c.no || '諮詢中'}</span></div>
+      <div class="now-line"><span class="muted">現在</span>${ownerStage(c.status)}${pStatusLine(c)}</div>
       ${c.status === 'cancelled' ? '' : `<div class="p-steps">${steps.map(s => { const i = stageIdx(s.key); return `<div class="${i < si ? 'done' : i === si ? 'cur' : ''}">${s.ownerShort}</div>`; }).join('')}</div>`}
-      <div class="infobox" style="background:#f6efe6;color:#5a4a3a">目前：<b>${ownerStage(c.status)}</b>${pStatusLine(c)}</div>
     </div>
-    ${bonePending ? `<div class="pcard" style="border-color:#c9a27c"><h3>${ico('bone')} 請確認${esc(c.pet.name)}的骨骼</h3><p class="muted">我們已細心清理並排列骨骼，請查看下方照片。確認無誤後，我們將進行磨粉入罐。有任何想再確認的地方，請按「我有疑問」，專人會與您聯繫說明。</p>
+    ${bonePending ? `<div class="pcard ask"><div class="ask-k">需要您確認</div><h3>${ico('bone')} 請確認${esc(c.pet.name)}的骨骼</h3><p class="muted">我們已細心清理並排列骨骼，請查看照片。確認無誤後，我們將進行磨粉入罐。有任何想再確認的地方，請按「我有疑問」，專人會與您聯繫說明。</p>
       ${bp.length ? `<div class="photos" style="margin-bottom:10px">${bp.map(fig).join('')}</div>` : '<div class="muted small" style="margin-bottom:10px">照片整理中，完成後會出現在這裡。</div>'}
       ${q && !q.resolvedAt ? `<div class="infobox">已收到您的疑問（${nice(q.at)}）：「${esc(q.text)}」。專人會盡快與您聯繫，說明清楚後再按確認就可以。</div>` : ''}
       <div class="row end"><button class="btn pbtn ghost" onclick="P.boneAsk('${c.id}')">我有疑問</button><button class="btn pbtn" ${bp.length ? '' : 'disabled'} onclick="P.boneOk('${c.id}')">確認無誤</button></div></div>` : ''}
-    <div class="grid g2">
-      <div class="pcard"><h3>${ico('chat')} LINE 通知紀錄</h3><div class="chat">${c.notices.map(n => `<div class="msg">${esc(n.msg)}<div class="w">${nice(n.at)}</div></div>`).join('') || '<div class="muted small">尚無訊息</div>'}</div></div>
-      <div class="pcard"><h3>${ico('camera')} 照片</h3>${c.photos.length ? `<div class="photos">${c.photos.map(fig).join('')}</div>` : '<div class="muted small">照片上傳後會出現在這裡</div>'}</div>
-    </div>
-    <div class="pcard"><h3>${ico('receipt')} 費用明細</h3>
-      ${c.planId && c.status !== 'lead' ? `<table>${billItems(c).map(i => `<tr><td>${esc(i.name)}</td><td class="num">${money(i.amt)}</td></tr>`).join('')}<tr><th>合計</th><th class="num">${money(billTotal(c))}</th></tr><tr><td>已付款</td><td class="num">${money(paid(c))}</td></tr></table>
-      ${c.invoices.length ? `<div class="small muted" style="margin-top:6px">電子發票：${c.invoices.map(i => i.no).join('、')}</div>` : ''}${pDue(c)}` : '<div class="muted small">專人與您確認方案後，費用會顯示在這裡。</div>'}</div>
-    ${!isDone(c) && c.status !== 'lead' && shop.length ? `<div class="pcard"><h3>${ico('candle')} 遠距祝福商城</h3><p class="muted small">無法親自到場也能為${esc(c.pet.name)}送上心意。紙紮由我們代為焚化，紀念品完成後隨骨灰一同返家。</p>
-      <div class="shop">${shop.map(({ a, why }) => `<div class="it ${why ? 'off' : ''}"><div class="ico">${ico(a.icon || 'gift')}</div><b>${esc(a.name)}</b><div class="small muted">${a.cat}</div><div style="margin:6px 0">${money(a.price)}</div>
-        ${why ? `<div class="small muted">${why}</div>` : `<button class="btn pbtn sm" onclick="P.buy('${c.id}','${a.id}')">送出心意</button>${SHOP_HINT[shopWhen(a)] ? `<div class="small muted" style="margin-top:4px">${SHOP_HINT[shopWhen(a)]}</div>` : ''}`}</div>`).join('')}</div></div>` : ''}
+    ${dueBox ? `<div class="pcard ${quoteChanged(c) || c.ceremony?.type === '不儀式' ? 'ask' : ''}"><div class="ask-k">${quoteChanged(c) ? '需要您確認' : '付款'}</div>${dueBox}</div>` : ''}
+    <div class="pcard"><h3>${ico('chat')} 最新消息</h3>
+      ${news.length ? `<div class="chat">${news.slice(0, 2).map(msg).join('')}</div>
+        ${news.length > 2 ? `<details class="pmore"><summary>看之前的 ${news.length - 2} 則</summary><div class="chat" style="margin-top:8px">${news.slice(2).map(msg).join('')}</div></details>` : ''}` : '<div class="muted small">還沒有消息，有進展時會透過 LINE 告訴您。</div>'}</div>
+    ${c.photos.length ? `<div class="pcard"><h3>${ico('camera')} 照片</h3><div class="photos">${c.photos.map(fig).join('')}</div></div>` : ''}
+    ${billed ? `<details class="pcard pfold"><summary><span>${ico('receipt')} 費用</span><span class="muted small">合計 ${money(billTotal(c))}・已付 ${money(paid(c))}</span></summary>
+      <table style="margin-top:10px">${billItems(c).map(i => `<tr><td>${esc(i.name)}</td><td class="num">${money(i.amt)}</td></tr>`).join('')}<tr><th>合計</th><th class="num">${money(billTotal(c))}</th></tr><tr><td>已付款</td><td class="num">${money(paid(c))}</td></tr></table>
+      ${c.invoices.length ? `<div class="small muted" style="margin-top:6px">電子發票：${c.invoices.map(i => i.no).join('、')}</div>` : ''}</details>` : ''}
     ${c.status === 'lead' ? '' : `<div class="pcard"><h3>${ico('heart')} 追思紀念頁</h3><p class="muted">親友可以在這裡為${esc(c.pet.name)}留言。您可以換上喜歡的封面照片，也可以隱藏不想公開的留言。</p>
-      ${pend ? `<div class="infobox">有 ${pend} 則新留言等您同意</div>` : ''}<a class="btn pbtn ghost" href="#/p/memorial/${c.id}">開啟紀念頁</a></div>`}`);
+      ${pend ? `<div class="infobox">有 ${pend} 則新留言等您同意</div>` : ''}<a class="btn pbtn ghost" href="#/p/memorial/${c.id}">開啟紀念頁</a></div>`}
+    ${!isDone(c) && c.status !== 'lead' && shop.length ? `<details class="pcard pfold"><summary><span>${ico('candle')} 為${esc(c.pet.name)}送上心意</span><span class="muted small">遠距祝福・${shop.filter(x => !x.why).length} 項可訂</span></summary><p class="muted small">無法親自到場也能送上心意。紙紮由我們代為焚化，紀念品完成後隨骨灰一同返家。</p>
+      <div class="shop">${shop.map(({ a, why }) => `<div class="it ${why ? 'off' : ''}"><div class="ico">${ico(a.icon || 'gift')}</div><b>${esc(a.name)}</b><div class="small muted">${a.cat}</div><div style="margin:6px 0">${money(a.price)}</div>
+        ${why ? `<div class="small muted">${why}</div>` : `<button class="btn pbtn sm" onclick="P.buy('${c.id}','${a.id}')">送出心意</button>${SHOP_HINT[shopWhen(a)] ? `<div class="small muted" style="margin-top:4px">${SHOP_HINT[shopWhen(a)]}</div>` : ''}`}</div>`).join('')}</div></details>` : ''}
+    ${remembered().includes(c.id) ? `<p class="small" style="text-align:center"><a href="javascript:void(0)" onclick="P.forget('${c.id}')">在這台裝置登出</a></p>` : ''}`);
 }
 /** 還沒付的錢：什麼時候要付、怎麼付 */
 function pDue(c) {
   const d = due(c);
   if (d <= 0 || isDone(c) || ['lead', 's1'].includes(c.status)) return '';
   const when = c.ceremony?.type === '不儀式' ? '不舉行儀式的話，請在水化前完成付款，我們才會安排水化時間。' : c.ceremony?.type === '告別式' ? '可以在告別式當天付款，也可以先在線上付款。' : '服務期間都可以付款。';
-  return `<div class="infobox" style="margin-top:10px">尚未付款 <b>${money(d)}</b>。${quoteChanged(c) ? '費用有更新，請先在 LINE 回覆確認新的報價，之後就可以付款。' : when}
+  return `<div>尚未付款 <b>${money(d)}</b>。${quoteChanged(c) ? '費用有更新，請先在 LINE 回覆確認新的報價，之後就可以付款。' : when}
     ${quoteChanged(c) ? '' : `<div class="row end" style="margin-top:8px"><button class="btn pbtn sm" onclick="P.payDue('${c.id}')">LINE Pay 付款 ${money(d)}</button></div>`}
     <div class="small muted" style="margin-top:4px">也可以轉帳、到店刷卡或付現，在 LINE 告訴我們就好。</div></div>`;
 }
