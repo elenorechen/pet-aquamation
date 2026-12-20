@@ -217,11 +217,7 @@ function pStatusLine(c) {
   return '';
 }
 P.zoom = (id, pid) => { const p = getCase(id)?.photos.find(x => x.id === pid); if (p) openModal(`<img src="${p.src}" alt="" style="width:100%;border-radius:10px"><div class="small muted" style="margin-top:6px">${esc(p.caption)}・${nice(p.at)}</div>`); };
-P.boneOk = id => {
-  const c = getCase(id); c.bone.confirmedAt = nowDT();
-  if (c.bone.question && !c.bone.question.resolvedAt) { c.bone.question.resolvedAt = nowDT(); c.bone.question.by = '飼主確認'; }
-  addLog(c, '飼主於進度頁線上確認骨骼', '飼主'); onOwnerAction(c, '飼主已在線上確認骨骼，可以進行磨粉入罐。'); save(); render(); toast('謝謝您，我們會細心完成後續');
-};
+P.boneOk = id => { if (ownerBoneOk(getCase(id), '進度頁')) toast('謝謝您，我們會細心完成後續'); save(); render(); };
 P.boneAsk = id => {
   const c = getCase(id);
   openModal(`<h2>想再確認的地方</h2><p class="muted">請告訴我們哪裡想再確認，例如某個部位、照片看不清楚，或想親自來看。專人會盡快與您聯繫。</p>
@@ -232,9 +228,7 @@ P.boneAsk = id => {
 P.boneAskSave = id => {
   const c = getCase(id), t = $('#boneQ').value.trim();
   if (!t) { toast('請寫下想確認的地方'); return; }
-  c.bone.question = { text: t, at: nowDT() };
-  addLog(c, `飼主對骨骼照片有疑問：${t}`, '飼主');
-  notifyMany([...new Set([c.owners.s4, c.owners.s1].filter(Boolean))], { urgent: true, kind: 'task', title: `飼主對骨骼照片有疑問：${c.pet.name}`, body: `${t}\n請致電 ${c.customer.name} ${c.customer.phone} 說明`, caseId: c.id, job: 'boneq' });
+  if (!ownerBoneAsk(c, t)) { closeModal(); return render(); }
   notify(c, `已收到您對${c.pet.name}骨骼照片的疑問，專人會盡快與您聯繫說明。`);
   save(); closeModal(); render(); toast('已送出，專人會盡快與您聯繫');
 };
@@ -322,15 +316,17 @@ P.coverUpload = async (id, f) => {
 
 /* ---------- 路由與啟動 ---------- */
 function render() {
+  if (window.AQUA_LIVE && !Sync.me) return;   // 還沒登入
   const h = location.hash || '#/dash';
   const [a, b, cc] = h.slice(2).split('/');
   const portal = a === 'p';
+  if (portal && LIVE) { toast('飼主網頁還沒接到正式系統'); location.replace('#/dash'); return; }   // 線上付款與商城目前都是模擬的，不能給真的飼主用
   document.body.dataset.mode = portal ? 'portal' : 'admin';
   let html;
   if (portal) html = ({ home: pHome, consult: pConsult, track: pTrack, case: () => pCase(cc), memorial: () => pMemorial(cc) }[b] || pHome)();
   else html = ({ dash: viewDash, board: () => viewBoard(b), new: viewNew, case: () => viewCase(b), calendar: viewCalendar, customers: viewCustomers, catalog: () => viewCatalog(b), reports: viewReports, settings: () => viewSettings(b), line: () => viewLine(b), roster: () => viewRoster(b) }[a] || viewDash)();
   $('#app').innerHTML = html;
-  $('#actor').innerHTML = S.staff.filter(s => isActive(s) || s.id === S.actorId).map(s => opt(s.id, `${s.name}（${s.role}）`, S.actorId)).join('');
+  if (!LIVE) $('#actor').innerHTML = S.staff.filter(s => isActive(s) || s.id === S.actorId).map(s => opt(s.id, `${s.name}（${s.role}）`, S.actorId)).join('');
   updateBell();
   const pb = $('#phBody'); if (pb) pb.scrollTop = pb.scrollHeight;
 }
@@ -343,10 +339,11 @@ let lastHash = '';
 window.addEventListener('hashchange', () => { closeModal(); render(); if (location.hash.split('/')[1] !== lastHash.split('/')[1] || location.hash.includes('/case/')) window.scrollTo(0, 0); lastHash = location.hash; });
 document.addEventListener('DOMContentLoaded', () => {
   $('.brand').insertAdjacentHTML('afterbegin', ico('paw'));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+  if (window.AQUA_LIVE) return liveBoot();   // 接上後端：live.js 接手登入、載入與存檔
   load();
   $('#actor').onchange = e => { S.actorId = e.target.value; UI.calMine = null; UI.rosterEdit = false; save(); render(); toast('已切換操作者：' + actor().name); };
   $('#resetBtn').onclick = () => { if (!confirm('清除目前所有資料並重新產生示範案件？')) return; localStorage.removeItem(LS_KEY); load(); location.hash = '#/dash'; render(); toast('已重置示範資料'); };
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
   autoScheduler(); save();
   render();
   setInterval(autoScheduler, 60000);

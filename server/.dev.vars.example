@@ -1,0 +1,8 @@
+# 複製成 .dev.vars 再填（.dev.vars 不會進 git）。正式環境改用 wrangler secret put <名稱>
+# 兩個官方帳號的 Channel secret 與長期 Channel access token（LINE Developers Console）
+STAFF_CHANNEL_SECRET=
+STAFF_ACCESS_TOKEN=
+OWNER_CHANNEL_SECRET=
+OWNER_ACCESS_TOKEN=
+# 第一位店長用來綁定身分的一次性密碼，自己取一串至少 12 個字的英數字；綁定成功後就失效
+SETUP_CODE=

@@ -595,3 +595,13 @@ label.consent .ferr{margin-left:0}
   table.att td:nth-child(2){display:none}
 }
 @media (max-width:600px){.msgs form #mText{flex:1 1 100%!important;order:1}.msgs form #mName{flex:1}.msgs form .btn{order:2;margin-left:auto}}
+/* ---- 接上後端（live.js） ---- */
+body.live .modes{display:none}
+.livebox{max-width:440px;margin:8vh auto;padding:24px}
+.paircode{font-size:26px;font-weight:700;letter-spacing:.08em;text-align:center;background:var(--bg);border-radius:10px;padding:14px;margin:12px 0;user-select:all}
+#netbar{position:fixed;left:0;right:0;bottom:0;background:#8a4b00;color:#fff;text-align:center;padding:10px;font-size:14px;z-index:60}
+.liveinbox .lmsg{max-width:none;margin-bottom:10px}
+.arow .dot.green{background:#2f8f5b}
+.arow .dot.red{background:var(--red)}
+.arow .dot.amber{background:var(--amber)}
+.amber-t{color:var(--amber);margin-bottom:6px}

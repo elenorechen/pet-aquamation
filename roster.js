@@ -64,6 +64,7 @@ function ensureRosterState() {
   Object.entries(S.roster).forEach(([sid, days]) => Object.entries(days).forEach(([d, c]) => { if (c === '夜') { days[d] = '晚'; const st = staff(sid); if (st) (S.oncall[d] ??= {})[st.role] = sid; } }));
   S.rostered ??= {};
   ensureRosterMonths(fresh);
+  if (S.noDemo) return;   // 正式資料：不產生示範打卡與劃休
   if (!S.punches.length) seedPunches();
   if (!S.fixDemo) { seedMissingOut(); S.fixDemo = true; }
   if (!S.leaveReqs.length && !S.leaveSeeded) { seedLeave(); S.leaveSeeded = true; }
@@ -400,13 +401,13 @@ function staffCallout(sid) {
   }
   S.staffMsgs.push({ id: uid(), to: sid, at, kind: 'reply', title, body, actions: [], via: 'reply', readAt: at });
 }
-/** 員工按打卡（where：store 店內｜away 外出） */
+/** 員工按打卡（where：store 店內｜away 外出；接上 LINE 時是離店面的實際公尺數，null＝還沒設定店面座標） */
 function staffPunch(sid, type, where = 'store') {
   const at = nowDT(), d = today(), st = staff(sid), code = rosterCode(st, d), sh = SHIFTS[code];
-  const dist = where === 'store' ? 20 + Math.floor(Math.random() * 60) : 3200;
-  const ok = dist <= STORE.radius;
+  const dist = where == null || typeof where === 'number' ? where : where === 'store' ? 20 + Math.floor(Math.random() * 60) : 3200;
+  const ok = dist == null || dist <= STORE.radius;
   S.punches.push({ id: uid(), staffId: sid, at, type, dist, ok, via: 'LINE' });
-  const lines = [`位置：${ok ? `${STORE.name}（${dist} 公尺內）` : `距離店面 ${(dist / 1000).toFixed(1)} 公里，已通知店長確認`}`, `今日班別：${shiftText(code)}`];
+  const lines = [`位置：${dist == null ? '已記錄（店面座標還沒設定，未比對距離）' : ok ? `${STORE.name}（${dist} 公尺內）` : `距離店面 ${(dist / 1000).toFixed(1)} 公里，已通知店長確認`}`, `今日班別：${shiftText(code)}`];
   if (type === 'in') {
     if (!sh.work) lines.push('今天不是排班日，已記為休假日出勤');
     else if (sh.oncall) lines.push('夜間待命出勤，會計入加班');

@@ -210,6 +210,36 @@ const QUICK = {
   pickupDone: { label: '完成接體', ok: c => c.status === 's2' && c.pickup?.driverId && !c.pickup.doneAt, run: c => { c.pickup.doneAt = nowDT(); addLog(c, '完成接體（從 LINE 回報）'); } },
   groomDone: { label: '美容完成', ok: c => c.groom && !c.groom.doneAt, run: c => { c.groom.doneAt = nowDT(); addLog(c, '美容淨身完成（從 LINE 回報）'); } },
 };
+/** 員工回覆「收到」（where：LINE／系統） */
+function ackMsg(m, where = 'LINE') {
+  if (m.ackAt || m.voidAt) return false;
+  m.ackAt = nowDT(); m.readAt ||= m.ackAt;
+  const c = m.caseId && getCase(m.caseId);
+  if (c && m.kind === 'task') addLog(c, `${staffName(m.to)} 在 ${where} 回覆「收到」：${m.title}`, staffName(m.to));
+  return true;
+}
+/** 從訊息上直接回報完成；以收件人的身分寫入紀錄 */
+function quickMsg(m, a) {
+  const c = getCase(m.caseId); if (!c || !QUICK[a]?.ok(c)) return false;
+  const prev = S.actorId; S.actorId = m.to; QUICK[a].run(c); S.actorId = prev;
+  m.ackAt ||= nowDT(); return true;
+}
+/** 飼主確認骨骼／提出疑問（進度頁與 LINE 共用） */
+const boneWaiting = c => !!(c.bone?.method === '線上' && c.bone.requestedAt && !c.bone.confirmedAt) && c.status !== 'cancelled';
+function ownerBoneOk(c, where) {
+  if (!boneWaiting(c)) return false;
+  c.bone.confirmedAt = nowDT();
+  if (c.bone.question && !c.bone.question.resolvedAt) { c.bone.question.resolvedAt = nowDT(); c.bone.question.by = '飼主確認'; }
+  addLog(c, `飼主於${where}線上確認骨骼`, '飼主'); onOwnerAction(c, `飼主已在${where}確認骨骼，可以進行磨粉入罐。`);
+  return true;
+}
+function ownerBoneAsk(c, t) {
+  if (!boneWaiting(c)) return false;
+  c.bone.question = { text: t, at: nowDT() };
+  addLog(c, `飼主對骨骼照片有疑問：${t}`, '飼主');
+  notifyMany([...new Set([c.owners.s4, c.owners.s1].filter(Boolean))], { urgent: true, kind: 'task', title: `飼主對骨骼照片有疑問：${c.pet.name}`, body: `${t}\n請致電 ${c.customer.name} ${c.customer.phone} 說明`, caseId: c.id, job: 'boneq' });
+  return true;
+}
 const inInbox = m => m.via === 'line' || m.via === 'app';
 function staffUnread(id) { return S.staffMsgs.filter(m => m.to === id && inInbox(m) && !m.readAt).length; }
 

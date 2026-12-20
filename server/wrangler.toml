@@ -1,0 +1,35 @@
+name = "pet-aquamation"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[build]
+command = "node build.mjs"
+watch_dir = "src"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/line/*", "/blob/*", "/m/*"]
+
+[vars]
+# blank = 正式使用，從空白開始；demo = 放示範案件（只用來測試）
+SEED = "blank"
+# 店面座標，用來比對打卡距離；沒填就只記錄、不比對
+STORE_LAT = ""
+STORE_LNG = ""
+# 一般不用填：會自動用 LINE 呼叫過來的網址
+PUBLIC_URL = ""
+
+# 所有資料都在這個 Durable Object 的 SQLite 裡
+[[durable_objects.bindings]]
+name = "OPS"
+class_name = "Ops"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Ops"]
+
+# 每 10 分鐘跑一次：開工前提醒、逾期、催促與上報、未打卡、明日行程
+[triggers]
+crons = ["*/10 * * * *"]

@@ -105,6 +105,10 @@ const PAY_METHODS = ['現金', '刷卡', '轉帳', 'LINE Pay'];
 
 /* ---------- 狀態 ---------- */
 let S;
+/** 接上後端（真的 LINE）時才有值：{ owner: Set(已綁定的飼主電話), staff: Set(已綁定的員工 id) }；示範版是 null */
+let LIVE = null;
+/** 飼主收不收得到 LINE：示範版看有沒有填 LINE ID，接上後端後看有沒有真的綁定 */
+const hasLine = cust => LIVE ? LIVE.owner.has(normPhone(cust.phone)) : !!cust.line;
 function save() {
   try { localStorage.setItem(LS_KEY, JSON.stringify(S)); }
   catch (e) { toast('瀏覽器儲存空間已滿，請刪除部分照片或重置資料'); }
@@ -155,10 +159,11 @@ function freeFreezerSlots(exceptId) {
 }
 
 function addLog(c, text, by) { c.log.unshift({ at: nowDT(), by: by ?? actor().name, text }); }
-/** 通知飼主（飼主 LINE 帳號）。沒有 LINE 的飼主送不到：標記起來，提醒員工改用電話告知 */
-function notify(c, msg) {
-  const noLine = !c.customer.line, short = msg.length > 40 ? msg.slice(0, 40) + '…' : msg;
-  c.notices.push(noLine ? { at: nowDT(), msg, noLine: true } : { at: nowDT(), msg });
+/** 通知飼主（飼主 LINE 帳號）。沒有 LINE 的飼主送不到：標記起來，提醒員工改用電話告知
+ *  extra：{ photos:[照片 id], act:'bone' } 接上後端時，照片和確認按鈕會直接放進 LINE 訊息 */
+function notify(c, msg, extra) {
+  const noLine = !hasLine(c.customer), short = msg.length > 40 ? msg.slice(0, 40) + '…' : msg;
+  c.notices.push({ id: uid(), at: nowDT(), msg, ...(extra || {}), ...(noLine ? { noLine: true } : {}) });
   addLog(c, noLine ? `飼主沒有 LINE，這則通知沒送出，請改用電話或簡訊告知：「${short}」` : `已透過 LINE 通知飼主：「${short}」`, '系統');
 }
 const unsent = c => c.notices.filter(n => n.noLine && !n.calledAt);
