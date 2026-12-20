@@ -486,3 +486,112 @@ details.pmore{margin-top:8px}
   .actor{font-size:0;gap:0}.actor select{font-size:12px;max-width:150px}
 }
 @media (max-width:900px){.side-g{flex-direction:row;margin:0}.side-gh,.side-foot{display:none}.side-new{margin:0 4px 0 0}}
+
+/* ===== 注意力重整第二批：排班、行事曆、報表、設定、表單 ===== */
+.linkbtn{background:none;border:0;padding:4px 6px;font:inherit;font-size:12px;color:var(--muted);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.linkbtn:hover{color:var(--primary)}
+.red{color:var(--red)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto;overflow-y:hidden}
+.tabs a{padding:8px 14px;text-decoration:none;color:var(--muted);white-space:nowrap;border-bottom:2px solid transparent}
+.tabs a:hover{color:var(--ink)}
+.tabs a.on{color:var(--primary);font-weight:700;border-bottom-color:var(--primary)}
+.mnav{gap:6px;flex-wrap:nowrap}.mnav b{min-width:96px;text-align:center;white-space:nowrap}
+.seg{display:inline-flex;background:#eceaf3;border-radius:8px;padding:2px}
+.seg button{border:0;background:none;font:inherit;font-size:13px;padding:4px 14px;border-radius:6px;color:var(--muted);cursor:pointer}
+.seg button.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 2px #0000001a}
+/* 班別色：平常的班不上色，顏色留給例外 */
+.sh-早,.sh-班{background:#f2f1f7;color:#55536a}.sh-晚{background:#e3e0f7;color:#4a3fa8}
+.sh-例,.sh-休{background:transparent;color:#a3a1b3;box-shadow:inset 0 0 0 1px var(--line)}
+.sh-特{background:var(--green-soft);color:var(--green)}.sh-假{background:var(--amber-soft);color:var(--amber)}
+table.att td{padding:9px 6px}table.att td:first-child{white-space:nowrap}table.att tr:last-child td{border-bottom:0}
+.arow.lv{align-items:flex-start}.arow.lv .dot{margin-top:7px}
+.arow .t .row{gap:6px}
+input.attdate{margin-left:8px;color:var(--muted)}
+table.roster th.we{color:var(--muted);font-weight:400}
+table.roster td.rc{cursor:default}table.roster td.rc:hover{outline:0}
+table.roster td.rc.sh-早,table.roster td.rc.sh-班{font-weight:400}
+table.roster td.rc.sh-例,table.roster td.rc.sh-休{box-shadow:none;color:#c3c1d0;font-weight:400}
+table.roster td.rc.today,table.roster td.rc.today.sh-例,table.roster td.rc.today.sh-休{box-shadow:inset 0 0 0 2px var(--primary)}
+table.roster td.rc.bad,table.roster td.rc.bad.sh-例,table.roster td.rc.bad.sh-休{box-shadow:inset 0 0 0 2px var(--red)}
+table.roster .pst{opacity:.45}
+table.roster td.occ{cursor:default;background:#ecebf3;color:#55536a;font-weight:400}
+table.roster td.occ.short{background:var(--red-soft);color:var(--red)}
+table.roster.edit td.rc,table.roster.edit td.occ{cursor:pointer}
+table.roster.edit td.rc:hover,table.roster.edit td.occ:hover{outline:2px solid var(--primary)}
+table.roster tr.me .nm{font-weight:700;color:var(--primary)}
+.legend.rl{gap:14px;margin:4px 0 6px}
+.legend .ocd{border-radius:50%;width:7px;height:7px;background:#2a2938;vertical-align:1px}
+.issuebox{background:var(--amber-soft);border-radius:8px;padding:6px 12px;margin:6px 0 10px}
+details.issuebox summary{color:var(--amber)}
+.issuebox ul.issues li{color:var(--ink)}.issuebox ul.issues li.t-law{color:var(--red)}
+.myweek{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:6px}
+.myweek>div{background:var(--bg);border-radius:8px;padding:8px 4px;text-align:center;font-size:13px}
+.myweek span{display:block;font-size:11px;color:var(--muted);line-height:1.4}
+.myweek .rest{background:none;box-shadow:inset 0 0 0 1px var(--line)}.myweek .rest b{color:var(--muted);font-weight:400}
+.myweek .today{box-shadow:inset 0 0 0 2px var(--primary)}
+.myweek em{display:block;font-style:normal;font-size:11px;color:var(--primary)}
+.nil{color:#c3c1d0}
+/* 行事曆 */
+.week .ev{background:var(--bg);border-left-width:3px;padding:4px 7px;cursor:pointer;line-height:1.45}
+.week .ev a{color:inherit}
+.week .ev .who{color:var(--muted);font-size:11px}
+.ev.past,.bar.past{opacity:.5}
+.day{min-height:130px}.day .dh{font-size:15px}.day .dh span{font-size:12px;font-weight:400;color:var(--muted)}
+.day.today .dh,.day.today .dh span{color:var(--primary)}
+.day.today{box-shadow:none;border-color:var(--line)}
+.day.sel{background:#fff;border-color:var(--primary);box-shadow:0 0 0 2px var(--primary-soft)}
+.day.none{background:transparent}
+.tl-grid{position:relative}
+.nowline{position:absolute;top:16px;bottom:0;width:2px;background:var(--primary);opacity:.6;pointer-events:none}
+dl.kv.idle{grid-template-columns:72px 1fr;margin-top:12px;padding-top:10px}
+/* 客戶、報表、設定 */
+.pets{display:flex;flex-wrap:wrap;gap:6px 16px}.pets a{text-decoration:none;color:var(--ink);white-space:nowrap}.pets a:hover b{color:var(--primary)}
+.rhero{display:flex;flex-wrap:wrap;gap:16px 40px;align-items:center}
+.rhero .big{font-size:34px;font-weight:700;line-height:1.25;font-variant-numeric:tabular-nums}
+.rhero dl{display:flex;flex-wrap:wrap;gap:10px 28px;margin:0 0 0 auto}
+.rhero dt{font-size:12px;color:var(--muted)}.rhero dd{margin:0;font-size:17px;font-weight:600}
+table.quiet input:not([type=checkbox]),table.quiet select{border-color:transparent;background:transparent;padding:4px 6px}
+table.quiet input:not([type=checkbox]):hover,table.quiet select:hover{border-color:var(--line);background:#fff}
+table.quiet input:focus,table.quiet select:focus{border-color:var(--primary);background:#fff}
+table.quiet input[type=number]{text-align:right}
+table.quiet input.strong{font-weight:600}table.quiet input.small{color:var(--muted);display:block}
+table.quiet tr.grp td{padding-top:16px;font-size:12px;font-weight:700;color:var(--muted)}
+fieldset.plain[disabled] table.quiet input,fieldset.plain[disabled] table.quiet select{background:transparent;color:var(--ink);opacity:1}
+fieldset.plain[disabled] .linkbtn{display:none}
+.icopick{position:relative;display:inline-flex;padding:5px;border-radius:6px;vertical-align:middle;color:var(--muted)}
+.icopick:hover,.icopick:focus-within{background:var(--bg);color:var(--primary);outline:1px solid var(--line)}
+.icopick select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+/* 飼主表單 */
+.choice{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:4px 0 14px}
+.choice label{cursor:pointer;position:relative}
+.choice input{position:absolute;opacity:0}
+.choice span{display:block;text-align:center;padding:13px 8px;border:1px solid #ddd2c3;border-radius:12px;color:#5a4a3a}
+.choice input:checked+span{border:2px solid #8b6b4e;padding:12px 7px;background:#fbf6ef;font-weight:700}
+.choice input:focus-visible+span{outline:2px solid #c9a27c;outline-offset:2px}
+.form-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+#pForm .fld{font-size:13px}#pForm .fld input,#pForm .fld select,#pForm .fld textarea{font-size:16px;padding:9px 11px}
+details.pmore{margin-top:12px}
+details.mem-tools summary{cursor:pointer;display:flex;gap:6px;align-items:center;font-size:14px}details.mem-tools summary .muted{margin-left:auto}
+@media (max-width:900px){.myweek{grid-template-columns:repeat(7,minmax(0,1fr))}}
+@media (max-width:720px){
+  .week{grid-template-columns:minmax(0,1fr);gap:6px}.day{min-height:0}.day.none{display:flex;padding:6px 8px}.day.none .dh{margin:0}
+  .rhero dl{margin-left:0}.rhero .big{font-size:28px}
+  table.att td:nth-child(2) .small{display:none}
+  .page-head input{width:100%!important}
+}
+.tardy{color:var(--amber);font-size:11px;font-weight:600}
+label.consent{display:block;padding-left:24px}
+label.consent input{float:left;margin:4px 0 0 -24px}
+label.consent .ferr{margin-left:0}
+.focus .fk.tardy{font-size:12px}
+@media (max-width:720px){
+  .myweek em .i{display:none}.myweek{gap:4px}.myweek b{font-size:12px}
+  table.att tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:2px 10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+  table.att tr:last-child{border-bottom:0}
+  table.att td{padding:0;border:0}
+  table.att td:nth-child(4){grid-column:1/3;grid-row:2}
+  table.att td:nth-child(5){grid-column:3;grid-row:1/3}
+  table.att td:nth-child(3){grid-column:2;grid-row:1}
+  table.att td:nth-child(2){display:none}
+}
+@media (max-width:600px){.msgs form #mText{flex:1 1 100%!important;order:1}.msgs form #mName{flex:1}.msgs form .btn{order:2;margin-left:auto}}

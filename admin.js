@@ -19,6 +19,11 @@ function adminShell(active, inner) {
     ${groups.map(([g, items]) => `<div class="side-g">${groups.length > 1 ? `<div class="side-gh">${g}</div>` : ''}${items.map(link).join('')}</div>`).join('')}
     <div class="side-foot"><div class="side-gh">示範工具</div>${link(['line', 'mobile', '員工 LINE 模擬'])}<div class="small muted" style="padding:4px 12px">資料只存在這個瀏覽器</div></div></aside><main class="main">${inner}</main></div>`;
 }
+/** 頁內分頁：一頁只放一件事（網址可以直接連到分頁） */
+const tabs = (base, cur, list) => `<nav class="tabs">${list.map(([k, l, n]) => `<a href="#/${base}${k ? '/' + k : ''}" class="${cur === k ? 'on' : ''}" ${cur === k ? 'aria-current="page"' : ''}>${l}${n ? ` <span class="badge red">${n}</span>` : ''}</a>`).join('')}</nav>`;
+/** 收合區：重畫之後維持原本的開合 */
+UI.det = {};
+const det = (k, def) => `${(UI.det[k] ?? def) ? 'open' : ''} ontoggle="UI.det['${k}']=this.open"`;
 const pill = st => `<span class="pill ${st}">${stage(st)?.short || st}</span>`;
 const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(v) === String(cur ?? '') ? 'selected' : ''}>${esc(l)}</option>`;
 const staffOpts = (role, cur, date) => `<option value="">— 選擇 —</option>` + S.staff.filter(s => (!role || s.role === role) && (assignable(s) || s.id === cur)).map(s => opt(s.id, s.name + (s.leftAt ? '（離職）' : date && !worksOn(s, date) ? '（休）' : ''), cur)).join('');
@@ -88,17 +93,22 @@ function groupAlerts(list) {
 }
 const alertRow = g => `<a class="arow ${g.lv}" href="#/case/${g.c.id}"><span class="dot"></span><b>${esc(g.c.pet.name)}</b><span class="t">${g.ts.map(esc).join('；')}</span>${pill(g.c.status)}</a>`;
 const myCases = () => S.cases.filter(c => !isDone(c) && c.status !== 'lead' && c.owners[c.status] === S.actorId);
+/** 這件工作做完了嗎；時間過了但還沒回報完成的要標出來，不能當成已經過去 */
+const EV_STAGE = { pickup: 's2', groom: 's3', ceremony: 's3', aqua: 's4', ret: 's5' };
+const evDone = e => stageIdx(e.c.status) > stageIdx(EV_STAGE[e.kind]) || !!(e.kind === 'ret' ? e.c.sign?.at : e.c[e.kind]?.doneAt);
+const evLate = e => !evDone(e) && e.end <= nowDT();
+const evCls = e => evDone(e) ? 'past' : evLate(e) ? 'late' : '';
 const evTime = e => e.kind === 'pickup' && PICKUP_SLOTS[e.c.pickup.slot].night ? '21:00 後' : hm(e.start) + '–' + hm(e.end);
 function viewDash() {
   const me = actor(), boss = isBoss(), now = nowDT();
   const ev = events().filter(e => e.start.startsWith(today())).sort((a, b) => a.start.localeCompare(b.start));
-  const myEv = ev.filter(e => e.staff.includes(me.id)), nextEv = myEv.find(e => e.end > now);
+  const myEv = ev.filter(e => e.staff.includes(me.id)), nextEv = myEv.find(e => !evDone(e));
   const mine = myCases(), al = alerts();
   const act = groupAlerts(al.filter(a => !a.wait && !a.info)), wait = groupAlerts(al.filter(a => a.wait));
   const myAl = id => groupAlerts(al.filter(a => a.c.id === id && !a.info))[0];
   const hello = +now.slice(11, 13) < 11 ? '早安' : +now.slice(11, 13) < 18 ? '午安' : '晚安';
   /* 焦點卡：一次只給一件事 */
-  const focus = nextEv ? `<a class="focus" href="#/case/${nextEv.c.id}"><div class="fk">接下來</div>
+  const focus = nextEv ? `<a class="focus" href="#/case/${nextEv.c.id}"><div class="fk ${evLate(nextEv) ? 'tardy' : ''}">${evLate(nextEv) ? '時間已過，還沒回報完成' : '接下來'}</div>
       <div class="ft">${evTime(nextEv)}　${EV_LABEL[nextEv.kind]}・${esc(nextEv.c.pet.name)}</div>
       <div class="fm">${nextEv.res ? esc(resource(nextEv.res)?.name) + '・' : ''}${nextEv.kind === 'pickup' ? esc(nextEv.c.pickup.address || nextEv.c.customer.address || '') : '飼主 ' + esc(nextEv.c.customer.name || '')}</div></a>`
     : mine.length ? `<a class="focus" href="#/case/${mine[0].id}"><div class="fk">接下來</div><div class="ft">${esc(mine[0].pet.name)}：${esc(nextStep(mine[0]))}</div><div class="fm">${esc(stage(mine[0].status).name)}</div></a>`
@@ -106,7 +116,7 @@ function viewDash() {
   const myList = `<div class="card"><h3>${ico('board')} 我負責的案件 <span class="badge">${mine.length}</span></h3>
       ${mine.length ? mine.map(c => { const g = myAl(c.id); return `<a class="mrow" href="#/case/${c.id}"><span class="dot ${g?.lv || ''}"></span><b>${esc(c.pet.name)}</b><span class="t">${g ? esc(g.ts.join('；')) : '<span class="muted">下一步：</span>' + esc(nextStep(c))}</span>${pill(c.status)}</a>`; }).join('') : '<div class="empty">目前沒有輪到你的案件</div>'}</div>`;
   const schedule = list => `<div class="card"><h3>${ico('calendar')} ${boss ? '今天的排程' : '我今天的排程'} <span class="sp"></span><a class="btn sec sm" href="#/calendar">行事曆</a></h3>
-      ${list.length ? `<div class="slist">${list.map(e => `<a class="srow ${e.staff.includes(me.id) ? 'mine' : ''} ${e.end <= now ? 'past' : ''}" href="#/case/${e.c.id}"><span class="mono">${evTime(e)}</span><span class="ev ${e.kind}">${EV_LABEL[e.kind]}</span><b>${esc(e.c.pet.name)}</b><span class="muted small">${e.staff.map(staffName).join('、')}</span></a>`).join('')}</div>` : `<div class="empty">${boss ? '今天沒有排程' : '今天沒有排到你'}</div>`}</div>`;
+      ${list.length ? `<div class="slist">${list.map(e => `<a class="srow ${e.staff.includes(me.id) ? 'mine' : ''} ${evCls(e)}" href="#/case/${e.c.id}"><span class="mono">${evTime(e)}</span><span class="ev ${e.kind}">${EV_LABEL[e.kind]}</span><b>${esc(e.c.pet.name)}</b><span class="muted small">${evLate(e) ? '<span class="tardy">未回報</span> ' : evDone(e) ? '完成・' : ''}${e.staff.map(staffName).join('、')}</span></a>`).join('')}</div>` : `<div class="empty">${boss ? '今天沒有排程' : '今天沒有排到你'}</div>`}</div>`;
   const fz = S.cases.filter(c => c.freezer?.inAt && !c.freezer.outAt).length;
   const actN = S.cases.filter(c => !isDone(c) && c.status !== 'lead').length;
   const dueSum = S.cases.filter(c => !isDone(c) && c.status !== 'lead').reduce((s, c) => s + Math.max(0, paid(c) > 0 || ['s4', 's5'].includes(c.status) ? due(c) : 0), 0);
@@ -164,34 +174,36 @@ function viewBoard(only) {
 /* ---------- 新增諮詢（含 LINE/AI 收單模擬） ---------- */
 function viewNew() {
   return adminShell('new', `
-    <div class="page-head"><div><h1>新增諮詢</h1><div class="muted">飼主進線（LINE／AI／電話）→ 僅諮詢放潛客名單；確定服務直接建檔並產生案件編號＋防錯條碼</div></div></div>
+    <div class="page-head"><div><h1>新增諮詢</h1></div></div>
     <div class="cols">
       <div class="card"><form id="newForm" onsubmit="event.preventDefault();A.createCase()">
-        <h3>飼主資料</h3>
+        <h3>飼主</h3>
         <div class="form-grid">
-          <label class="fld"><span>來源</span><select name="source">${SOURCES.map(s => opt(s, s, '電話')).join('')}</select></label>
-          <label class="fld"><span>飼主姓名</span><input name="cname" required></label>
-          <label class="fld"><span>電話</span><input name="phone" required inputmode="tel" placeholder="0912345678" oninput="A.dupCheck(this.value)"></label>
+          <label class="fld"><span>姓名 *</span><input name="cname" required></label>
+          <label class="fld"><span>電話 *</span><input name="phone" required inputmode="tel" placeholder="0912345678" oninput="A.dupCheck(this.value)"></label>
           <label class="fld"><span>LINE ID</span><input name="line"></label>
-          <label class="fld" style="grid-column:span 2"><span>地址（接體地點）</span><input name="address"></label>
+          <label class="fld"><span>從哪裡來</span><select name="source">${SOURCES.map(s => opt(s, s, '電話')).join('')}</select></label>
         </div>
         <div id="dupBox"></div>
-        <h3 style="margin-top:14px">寵物資料</h3>
+        <h3 style="margin-top:14px">寵物</h3>
         <div class="form-grid">
-          <label class="fld"><span>名字</span><input name="pname" required></label>
+          <label class="fld"><span>名字 *</span><input name="pname" required></label>
           <label class="fld"><span>種類</span><select name="species">${['狗', '貓', '兔', '鼠', '鳥', '其他'].map(s => opt(s, s)).join('')}</select></label>
-          <label class="fld"><span>品種</span><input name="breed"></label>
           <label class="fld"><span>體重 (kg)</span><input name="weight" type="number" step="0.1" min="0"></label>
-          <label class="fld"><span>轉介醫院</span><select name="hospital"><option value="">無</option>${S.hospitals.map(h => opt(h.id, h.name)).join('')}</select></label>
         </div>
-        <label class="fld" style="margin-top:10px"><span>備註</span><textarea name="note" rows="2"></textarea></label>
-        <hr>
-        <div class="row"><label><input type="radio" name="intent" value="lead" checked> 僅諮詢 → 潛客名單</label><label><input type="radio" name="intent" value="s1"> 確定服務 → 報價建檔</label><span class="sp"></span><button class="btn">建立</button></div>
+        <details class="mini" id="newMore" style="margin-top:12px"><summary>地址、品種、轉介醫院、備註（可以之後再補）</summary>
+          <div class="form-grid" style="margin-top:6px">
+            <label class="fld" style="grid-column:1/-1"><span>地址（接體地點）</span><input name="address"></label>
+            <label class="fld"><span>品種</span><input name="breed"></label>
+            <label class="fld"><span>轉介醫院</span><select name="hospital"><option value="">無</option>${S.hospitals.map(h => opt(h.id, h.name)).join('')}</select></label>
+            <label class="fld" style="grid-column:1/-1"><span>備註</span><textarea name="note" rows="2"></textarea></label>
+          </div></details>
+        <input type="hidden" name="intent" value="lead">
+        <div class="advbar"><span class="sp"></span><button class="btn sec" onclick="this.form.intent.value='lead'">只是諮詢，先存潛客</button><button class="btn" onclick="this.form.intent.value='s1'">確定服務，開始報價 ${ico('right')}</button></div>
       </form></div>
-      <div class="card"><h3>${ico('robot')} LINE／AI 客服收單（模擬）</h3>
-        <p class="muted small">貼上飼主在 LINE 的對話，系統自動擷取電話、寵物名字、種類、體重與轉介醫院。正式版可接 LINE Messaging API＋LLM 擷取。</p>
-        <textarea id="aiText" rows="7">您好，我是陳小姐，我家的貓咪叫芝麻，今天早上在家離開了…牠大概 4.5 公斤，之前都在安心動物醫院看診。想問水化的方案跟價格，電話 0928-123-456，謝謝。</textarea>
-        <div class="row end" style="margin-top:8px"><button class="btn sec" onclick="A.aiParse()">擷取並填入表單 ${ico('right')}</button></div>
+      <div class="card"><h3>${ico('robot')} 貼上 LINE 對話，自動填表（模擬）</h3>
+        <textarea id="aiText" rows="6" aria-label="LINE 對話內容">您好，我是陳小姐，我家的貓咪叫芝麻，今天早上在家離開了…牠大概 4.5 公斤，之前都在安心動物醫院看診。想問水化的方案跟價格，電話 0928-123-456，謝謝。</textarea>
+        <div class="row end" style="margin-top:8px"><button class="btn sec" onclick="A.aiParse()">${ico('left')} 填入表單</button></div>
         <div id="aiOut"></div>
       </div>
     </div>`);
@@ -205,16 +217,16 @@ A.aiParse = () => {
   const pn = t.match(/(?:叫|名字是|名叫)\s*([A-Za-z]{1,12}|[一-龥]{1,3})/); if (pn) { f.pname.value = pn[1]; got.push('寵物名字'); }
   const cn = t.match(/我是\s*([一-龥]{1,2}(?:先生|小姐|太太))/); if (cn) { f.cname.value = cn[1]; got.push('飼主'); }
   const hp = S.hospitals.find(h => t.includes(h.name) || t.includes(h.name.replace('動物醫院', ''))); if (hp) { f.hospital.value = hp.id; got.push('轉介醫院'); }
-  f.source.value = 'AI客服'; f.note.value = 'AI 收單原文：' + t.slice(0, 120);
+  f.source.value = 'AI客服'; f.note.value = 'AI 收單原文：' + t.slice(0, 120); $('#newMore').open = true;
   if (/價格|方案|問/.test(t) && !/確定|預約/.test(t)) f.intent.value = 'lead';
   A.dupCheck(f.phone.value);
-  $('#aiOut').innerHTML = `<div class="okbox">已擷取：${got.join('、') || '（無）'}。請確認左側表單後建立。</div>`;
+  $('#aiOut').innerHTML = `<div class="okbox">已擷取：${got.join('、') || '（無）'}。請確認表單後儲存。</div>`;
 };
 const dupLine = x => `<a href="#/case/${x.id}">${esc(x.pet.name || '（未命名）')}</a>（${[x.no, x.status === 'cancelled' ? '已取消' : stage(x.status).short, x.createdAt.slice(0, 10)].filter(Boolean).join('・')}）`;
 A.dupCheck = v => {
   const box = $('#dupBox'); if (!box) return;
   const m = samePhone(v);
-  box.innerHTML = m.length ? `<div class="warnbox small" style="margin-top:8px">這支電話已有 ${m.length} 筆紀錄：${m.map(dupLine).join('、')}<br>${m.some(x => x.status === 'lead') ? '還在潛客名單的那筆可能就是同一次諮詢，按「建立」時可以選擇合併。' : '可能是回頭客，或同一位飼主的另一隻寶貝。'}</div>` : '';
+  box.innerHTML = m.length ? `<div class="warnbox small" style="margin-top:8px">這支電話已有 ${m.length} 筆紀錄：${m.map(dupLine).join('、')}<br>${m.some(x => x.status === 'lead') ? '還在潛客名單的那筆可能就是同一次諮詢，儲存時可以選擇合併。' : '可能是回頭客，或同一位飼主的另一隻寶貝。'}</div>` : '';
 };
 A.createCase = () => {
   const f = $('#newForm'); const intent = f.intent.value, phone = normPhone(f.phone.value) || f.phone.value.trim(), pname = f.pname.value.trim();
@@ -885,47 +897,54 @@ function viewCalendar() {
   UI.day ||= today(); const base = parseDate(UI.week || UI.day);
   const mon = addDays(base, -((base.getDay() + 6) % 7));
   const days = Array.from({ length: 7 }, (_, i) => fmtDate(addDays(mon, i)));
-  const ev = events();
+  const me = actor(), now = nowDT(), mine = UI.calMine ?? !['店長', '客服'].includes(me.role);   // 外勤與技師預設只看自己的
+  const ev = events().filter(e => !mine || e.staff.includes(me.id));
   const dayEv = d => ev.filter(e => e.start.startsWith(d)).sort((a, b) => a.start.localeCompare(b.start));
-  const evLine = e => {
-    if (e.kind === 'pickup') return null;
-    return `<div class="ev ${e.kind}" onclick="event.stopPropagation();location.hash='#/case/${e.c.id}'">${hm(e.start)} ${EV_LABEL[e.kind]}${e.res ? '・' + resource(e.res)?.name : ''}<br><b>${esc(e.c.pet.name)}</b>・${e.staff.map(staffName).join('、')}</div>`;
-  };
+  const late = es => es.some(evLate) ? '<div class="tardy">還沒回報完成</div>' : '';
+  const evLine = e => e.kind === 'pickup' ? '' : `<div class="ev ${e.kind} ${evCls(e)}" onclick="event.stopPropagation();location.hash='#/case/${e.c.id}'"><b>${hm(e.start)} ${esc(e.c.pet.name)}</b> ${EV_LABEL[e.kind]}${mine ? '' : `<div class="who">${e.staff.map(staffName).join('、')}</div>`}${late([e])}</div>`;
   const routes = d => {
     const g = {};
-    ev.filter(e => e.kind === 'pickup' && e.start.startsWith(d)).forEach(e => { const k = e.c.pickup.slot + '|' + e.c.pickup.driverId; (g[k] ||= []).push(e.c); });
-    return Object.entries(g).sort().map(([k, cs]) => { const [slot, did] = k.split('|'); return `<div class="ev pickup">${ico('truck')} ${PICKUP_SLOTS[slot].name.split(' ')[0]} ${staffName(did)}（${cs.length}/${ROUTE_CAP}）<br>${cs.map(x => `<a href="#/case/${x.id}" onclick="event.stopPropagation()">${esc(x.pet.name)}</a>`).join(' → ')}</div>`; }).join('');
+    ev.filter(e => e.kind === 'pickup' && e.start.startsWith(d)).forEach(e => { const k = e.c.pickup.slot + '|' + e.c.pickup.driverId; (g[k] ||= []).push(e); });
+    return Object.entries(g).sort().map(([k, es]) => { const [slot, did] = k.split('|'); return `<div class="ev pickup ${es.every(evDone) ? 'past' : ''}"><b>${PICKUP_SLOTS[slot].name.split(' ')[0]} ${es.map(e => `<a href="#/case/${e.c.id}" onclick="event.stopPropagation()">${esc(e.c.pet.name)}</a>`).join(' → ')}</b> 接體${mine ? '' : `<div class="who">${staffName(did)}（${es.length}/${ROUTE_CAP}）</div>`}${late(es)}</div>`; }).join('');
   };
-  const sel = UI.day; const sev = dayEv(sel);
-  const rows = [...S.resources.map(r => ({ lab: ico(r.type === 'machine' ? 'drop' : 'candle') + ' ' + r.name, list: sev.filter(e => e.res === r.id), off: false })),
-    ...S.staff.filter(s => s.role !== '店長' && s.role !== '客服' && isActive(s, sel)).map(s => ({ lab: `${s.name} <span class="muted small">${s.role}</span>`, list: sev.filter(e => e.staff.includes(s.id)), off: !worksOn(s, sel), code: rosterCode(s, sel), oc: isOncall(s.id, sel) }))];
-  const pos = e => { const s = parseDT(e.start), en = parseDT(e.end); const m0 = 8 * 60, span = 13 * 60; const a = Math.max(0, s.getHours() * 60 + s.getMinutes() - m0), b = Math.min(span, en.getHours() * 60 + en.getMinutes() - m0 + (en.getDate() !== s.getDate() ? 24 * 60 : 0)); return `left:${a / span * 100}%;width:${Math.max(2, (b - a) / span * 100)}%`; };
+  const sel = UI.day, sev = dayEv(sel), all = UI.calRows;
+  const rows = [...S.resources.map(r => ({ res: 1, name: r.name, lab: ico(r.type === 'machine' ? 'drop' : 'candle') + ' ' + esc(r.name), list: sev.filter(e => e.res === r.id) })),
+    ...S.staff.filter(s => s.role !== '店長' && s.role !== '客服' && isActive(s, sel)).map(s => ({ name: s.name, lab: `${esc(s.name)} <span class="muted small">${s.role}</span>`, list: sev.filter(e => e.staff.includes(s.id)), off: !worksOn(s, sel), code: rosterCode(s, sel), oc: isOncall(s.id, sel) }))];
+  const shown = all ? rows : rows.filter(r => r.list.length), idle = rows.filter(r => !r.list.length);
+  const names = f => idle.filter(f).map(r => esc(r.name)).join('、');
+  const m0 = 8 * 60, span = 13 * 60;
+  const bars = list => { const g = new Map(); list.forEach(e => { const k = e.kind === 'pickup' ? 'p' + e.start : e.c.id + e.kind; g.set(k, [...(g.get(k) || []), e]); }); return [...g.values()].map(es => [es[0], es.map(e => esc(e.c.pet.name)).join(' → '), es]); };   // 同一趟併車合成一條
+  const pos = e => { const s = parseDT(e.start), en = parseDT(e.end); const a = Math.min(span * .97, Math.max(0, s.getHours() * 60 + s.getMinutes() - m0)), b = Math.min(span, en.getHours() * 60 + en.getMinutes() - m0 + (en.getDate() !== s.getDate() ? 24 * 60 : 0)); return `left:${a / span * 100}%;width:${Math.max(3, (b - a) / span * 100)}%`; };
+  const nm = +now.slice(11, 13) * 60 + +now.slice(14, 16) - m0, nowLine = sel === today() && nm >= 0 && nm <= span ? `<div class="nowline" style="left:calc(150px + (100% - 150px) * ${(nm / span).toFixed(4)})"></div>` : '';
+  const wk = n => `UI.week=fmtDate(addDays(parseDate('${days[0]}'),${n}));UI.day=UI.week;render()`;
   return adminShell('calendar', `
-    <div class="page-head"><div><h1>行事曆與自動派工</h1><div class="muted">所有排程由案件推導；鎖定時段時會檢查場地、機台與人員班表，撞期即擋下</div></div><span class="sp"></span>
-      <button class="btn sec" onclick="UI.week=fmtDate(addDays(parseDate('${days[0]}'),-7));render()">${ico('left')} 上週</button>
-      <button class="btn sec" onclick="UI.week=null;UI.day=today();render()">本週</button>
-      <button class="btn sec" onclick="UI.week=fmtDate(addDays(parseDate('${days[0]}'),7));render()">下週 ${ico('right')}</button></div>
-    <div class="legend" style="margin-bottom:8px">${Object.entries(EV_LABEL).map(([k, l]) => `<span><i class="bar ${k}" style="position:static;display:inline-block"></i>${l}</span>`).join('')}</div>
-    <div class="week">${days.map(d => `<div class="day ${d === today() ? 'today' : ''} ${d === sel ? 'sel' : ''}" onclick="UI.day='${d}';UI.week='${days[0]}';render()">
-      <div class="dh">${d.slice(5)} ${dowLabel(d)}</div>${routes(d)}${dayEv(d).map(evLine).filter(Boolean).join('')}</div>`).join('')}</div>
-    <div class="card" style="margin-top:14px"><h3>${sel} ${dowLabel(sel)}・資源與人員時間軸</h3>
-      <div class="tl"><div class="tl-grid">
+    <div class="page-head"><div><h1>行事曆</h1></div><span class="sp"></span>
+      <div class="seg"><button class="${mine ? 'on' : ''}" aria-pressed="${mine}" onclick="UI.calMine=true;render()">我的</button><button class="${mine ? '' : 'on'}" aria-pressed="${!mine}" onclick="UI.calMine=false;render()">全部</button></div>
+      <div class="row mnav"><button class="btn sec sm" aria-label="上週" onclick="${wk(-7)}">${ico('left')}</button><b>${days[0].slice(5).replace('-', '/')} – ${days[6].slice(5).replace('-', '/')}</b><button class="btn sec sm" aria-label="下週" onclick="${wk(7)}">${ico('right')}</button>${days.includes(today()) ? '' : `<button class="btn sec sm" onclick="UI.week=null;UI.day=today();render()">回到本週</button>`}</div></div>
+    <div class="week">${days.map(d => { const body = routes(d) + dayEv(d).map(evLine).join(''); return `<div class="day ${d === today() ? 'today' : ''} ${d === sel ? 'sel' : ''} ${body ? '' : 'none'}" onclick="UI.day='${d}';UI.week='${days[0]}';render()">
+      <div class="dh">${+d.slice(8)} <span>${d === today() ? '今天' : dowLabel(d)}</span></div>${body}</div>`; }).join('')}</div>
+    <div class="card" style="margin-top:14px"><h3>${sel === today() ? '今天' : `${sel.slice(5).replace('-', '/')} ${dowLabel(sel)}`}${mine ? '・我的工作' : '・場地與人員'}<span class="sp"></span>${mine ? '' : `<button class="linkbtn" onclick="UI.calRows=!UI.calRows;render()">${all ? '只看有排程的' : '顯示全部場地與人員'}</button>`}</h3>
+      ${shown.length ? `<div class="tl"><div class="tl-grid">
         <div class="tl-hours"><div></div><div class="hs">${Array.from({ length: 13 }, (_, i) => `<div>${8 + i}:00</div>`).join('')}</div></div>
-        ${rows.map(r => `<div class="tl-row ${r.off ? 'off' : ''}"><div class="lab">${r.lab}${r.code ? ` <span class="sh sh-${r.code}" title="${shiftText(r.code)}">${r.code === '班' ? '固' : r.code}</span>` : ''}${r.oc ? ` <span class="sh sh-oc" title="夜間待命 ${ONCALL_HOURS}">${ico('moon')}</span>` : ''}</div><div class="lane">${r.list.map(e => `<div class="bar ${e.kind}" style="${pos(e)}" title="${EV_LABEL[e.kind]}｜${esc(e.c.pet.name)}｜${hm(e.start)}–${hm(e.end)}" onclick="location.hash='#/case/${e.c.id}'">${EV_LABEL[e.kind]}・${esc(e.c.pet.name)}</div>`).join('')}</div></div>`).join('')}
-      </div></div></div>`);
+        ${shown.map(r => `<div class="tl-row ${r.off ? 'off' : ''}"><div class="lab">${r.lab}${r.code && (all || r.off) ? ` ${shBadge(r.code)}` : ''}${r.oc ? ` <span class="sh sh-oc" title="夜間待命 ${ONCALL_HOURS}">${ico('moon')}</span>` : ''}</div><div class="lane">${bars(r.list).map(([e, ns, es]) => `<div class="bar ${e.kind} ${es.every(evDone) ? 'past' : ''}" style="${pos(e)}" title="${EV_LABEL[e.kind]}｜${ns}｜${hm(e.start)}–${hm(e.end)}" onclick="location.hash='#/case/${e.c.id}'">${ns}・${EV_LABEL[e.kind]}</div>`).join('')}</div></div>`).join('')}${nowLine}
+      </div></div>` : `<div class="empty">${mine ? '這天沒有排到你' : '這天沒有排程'}</div>`}
+      ${mine || all ? '' : `<dl class="kv idle">${[['場地空著', names(r => r.res)], ['有空的人', names(r => !r.res && !r.off)], ['休假', names(r => !r.res && r.off)]].filter(x => x[1]).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`}</div>`);
 }
 
 /* ---------- 客戶與寵物 ---------- */
 function viewCustomers() {
-  const g = {};
+  const g = {}, q = (UI.custQ || '').trim().toLowerCase();
   S.cases.forEach(c => { const k = c.customer.phone || c.id; (g[k] ||= { cust: c.customer, cases: [] }).cases.push(c); });
-  const list = Object.values(g).sort((a, b) => b.cases[0].createdAt.localeCompare(a.cases[0].createdAt));
+  const list = Object.values(g).filter(x => !q || [x.cust.name, x.cust.phone, ...x.cases.flatMap(c => [c.pet.name, c.no])].some(v => String(v || '').toLowerCase().includes(q)))
+    .sort((a, b) => b.cases[0].createdAt.localeCompare(a.cases[0].createdAt));
   return adminShell('customers', `
-    <div class="page-head"><div><h1>客戶與寵物</h1><div class="muted">以電話歸戶；同一飼主多隻寵物會合併顯示</div></div><span class="sp"></span><button class="btn sec" onclick="A.exportCSV()">匯出 CSV</button></div>
-    <div class="card"><table><tr><th>飼主</th><th>電話</th><th>LINE</th><th>寵物／案件</th><th class="num">累計消費</th></tr>
-      ${list.map(x => `<tr><td>${esc(x.cust.name)}</td><td class="mono">${esc(x.cust.phone)}</td><td>${esc(x.cust.line || '—')}</td>
-        <td>${x.cases.map(c => `<a href="#/case/${c.id}">${esc(c.pet.name)}</a> ${pill(c.status)} <span class="muted small mono">${c.no}</span>`).join('<br>')}</td>
-        <td class="num">${money(x.cases.reduce((s, c) => s + paid(c), 0))}</td></tr>`).join('')}</table></div>`);
+    <div class="page-head"><div><h1>客戶與寵物</h1></div><span class="sp"></span>
+      <input id="custQ" placeholder="搜尋飼主／電話／寵物／編號" value="${esc(UI.custQ || '')}" oninput="UI.custQ=this.value;clearTimeout(window._cq);window._cq=setTimeout(()=>{render();const i=$('#custQ');i.focus();i.setSelectionRange(i.value.length,i.value.length)},250)" style="width:240px">
+      <button class="btn sec" onclick="A.exportCSV()">匯出 CSV</button></div>
+    <div class="card">${list.length ? `<table><tr><th>飼主</th><th>寵物</th><th class="num">累計消費</th></tr>
+      ${list.map(x => `<tr><td><b>${esc(x.cust.name)}</b>${x.cust.line ? '' : ' <span class="badge amber">沒有 LINE</span>'}<div class="small muted mono">${esc(x.cust.phone)}</div></td>
+        <td><div class="pets">${x.cases.map(c => `<a href="#/case/${c.id}" title="${c.no || '尚未建檔'}"><b>${esc(c.pet.name)}</b> ${pill(c.status)}</a>`).join('')}</div></td>
+        <td class="num">${money(x.cases.reduce((s, c) => s + paid(c), 0))}</td></tr>`).join('')}</table>` : '<div class="empty">找不到符合的客戶</div>'}</div>`);
 }
 A.exportCSV = () => {
   const rows = [['案件編號', '狀態', '建立', '結案', '來源', '飼主', '電話', '寵物', '種類', '體重', '方案', '總額', '已收', '轉介醫院', '分潤']];
@@ -935,26 +954,28 @@ A.exportCSV = () => {
 };
 
 /* ---------- 方案與加購品 ---------- */
-function viewCatalog() {
+function viewCatalog(tab) {
+  if (tab !== 'addons') tab = '';
+  const num = (i, k, v, w = 80) => `<td class="num"><input type="number" min="0" value="${v ?? 0}" style="width:${w}px" onchange="A.cat('plans',${i},'${k}',+this.value)"></td>`;
+  const plans = `<div class="card"><div class="tscroll"><table class="quiet"><tr><th>方案</th><th class="num">基本價</th><th class="num">含 kg</th><th class="num">超過每 kg</th><th class="num">告別式（分鐘）</th><th>含投影片</th></tr>
+      ${S.plans.map((p, i) => `<tr><td style="min-width:260px"><input class="strong" value="${esc(p.name)}" aria-label="方案名稱" onchange="A.cat('plans',${i},'name',this.value)"><input class="small" value="${esc(p.desc)}" aria-label="說明" style="width:100%" onchange="A.cat('plans',${i},'desc',this.value)"></td>
+        ${num(i, 'base', p.base, 90)}${num(i, 'baseKg', p.baseKg, 60)}${num(i, 'perKg', p.perKg)}${num(i, 'cer', p.cer, 70)}
+        <td><input type="checkbox" aria-label="含投影片" ${p.slides ? 'checked' : ''} onchange="A.cat('plans',${i},'slides',this.checked)"></td></tr>`).join('')}</table></div>
+      <details class="mini" ${det('cplan')}><summary>這些設定會影響什麼？</summary><ul class="small muted" style="margin:4px 0 0;padding-left:18px"><li>告別式填 0 代表不含告別式。飼主的決定和方案對不上時，系統會請你改方案並重傳報價。</li><li>沒有含投影片、也沒加購投影片的案件，儀式前不用檢核投影片。</li></ul></details></div>`;
+  const row = (a, i) => `<tr><td class="nowrap"><label class="icopick" title="換圖示">${ico(a.icon)}<select aria-label="圖示" onchange="A.cat('addons',${i},'icon',this.value)">${Object.entries(ADDON_ICONS).map(([k, l]) => opt(k, l, a.icon)).join('')}</select></label><input class="strong" value="${esc(a.name)}" aria-label="名稱" onchange="A.cat('addons',${i},'name',this.value)"></td>
+        <td class="num"><input type="number" value="${a.price}" aria-label="價格" style="width:90px" onchange="A.cat('addons',${i},'price',+this.value)"></td>
+        <td class="nowrap"><label><input type="checkbox" ${a.outsourced ? 'checked' : ''} onchange="A.cat('addons',${i},'outsourced',this.checked)"> 委外</label>${a.outsourced ? ` <input value="${esc(a.vendor || '')}" placeholder="廠商" aria-label="廠商" style="width:100px" onchange="A.cat('addons',${i},'vendor',this.value)">` : ''}</td>
+        <td class="nowrap"><label><input type="checkbox" ${a.shop ? 'checked' : ''} onchange="A.cat('addons',${i},'shop',this.checked)"> 上架</label>${a.shop ? ` <select aria-label="商城開放到" onchange="A.cat('addons',${i},'when',this.value)">${Object.entries(SHOP_WHEN).map(([k, l]) => opt(k, l, shopWhen(a))).join('')}</select>` : ''}</td>
+        <td><select aria-label="分類" onchange="A.cat('addons',${i},'cat',this.value)">${ADDON_CATS.map(c => opt(c, c, a.cat)).join('')}</select></td></tr>`;
+  const addons = `<div class="card"><div class="row end"><button class="btn sec sm" onclick="A.addAddonItem()">＋ 新增品項</button></div>
+      <div class="tscroll"><table class="quiet"><tr><th>品項</th><th class="num">價格</th><th>製作</th><th>飼主商城</th><th>分類</th></tr>
+      ${ADDON_CATS.map(cat => { const l = S.addons.map((a, i) => [a, i]).filter(([a]) => a.cat === cat); return l.length ? `<tr class="grp"><td colspan="5">${cat}</td></tr>${l.map(([a, i]) => row(a, i)).join('')}` : ''; }).join('')}</table></div>
+      <details class="mini" ${det('cadd')}><summary>這些設定會影響什麼？</summary><ul class="small muted" style="margin:4px 0 0;padding-left:18px"><li>飼主在商城只看得到「現在還來得及」的品項：紙紮與紀念品要在水化開始 2 小時前，儀式品項要在告別式 3 小時前。</li><li>委外的紀念品會在進入第 5 階段時自動開子單追蹤。</li><li>紙紮代燒是外購代燒費，與服務一起開立發票。</li></ul></details></div>`;
   return adminShell('catalog', `
-    <div class="page-head"><div><h1>方案與加購品</h1><div class="muted">改價格只影響之後新選的方案與加購；已建立的案件維持當時的價格</div></div></div>
+    <div class="page-head"><div><h1>方案與加購品</h1><div class="muted">點文字或數字就能改。新價格只影響之後的案件</div></div></div>
+    ${tabs('catalog', tab, [['', '服務方案'], ['addons', '加購品']])}
     ${roBanner('price', '這頁只能檢視，價格與商城上架由店長調整。')}
-    <fieldset class="plain" ${can('price') ? '' : 'disabled'}>
-    <div class="card"><h3>服務方案（依體重計價）</h3><table><tr><th>名稱</th><th>說明</th><th class="num">基本價</th><th class="num">含 kg</th><th class="num">超過每 kg</th><th class="num">告別式（分鐘）</th><th>含投影片</th></tr>
-      ${S.plans.map((p, i) => `<tr><td><input value="${esc(p.name)}" onchange="A.cat('plans',${i},'name',this.value)"></td><td><input value="${esc(p.desc)}" style="width:100%" onchange="A.cat('plans',${i},'desc',this.value)"></td>
-        ${['base', 'baseKg', 'perKg', 'cer'].map(k => `<td class="num"><input type="number" min="0" value="${p[k] ?? 0}" style="width:90px" onchange="A.cat('plans',${i},'${k}',+this.value)"></td>`).join('')}
-        <td><input type="checkbox" ${p.slides ? 'checked' : ''} onchange="A.cat('plans',${i},'slides',this.checked)"></td></tr>`).join('')}</table>
-      <p class="small muted">告別式填 0＝不含告別式。選了不含告別式的方案又要辦告別式（或反過來），系統會請你改方案並重傳報價。沒有含投影片、也沒加購投影片的案件，儀式前不用檢核投影片。</p></div>
-    <div class="card"><h3>加購品 <span class="sp"></span><button class="btn sec sm" onclick="A.addAddonItem()">＋ 新增品項</button></h3>
-      <div class="tscroll"><table><tr><th>圖示</th><th>名稱</th><th>分類</th><th class="num">價格</th><th>委外</th><th>廠商</th><th>商城上架</th><th>商城開放到</th></tr>
-      ${S.addons.map((a, i) => `<tr><td class="nowrap">${ico(a.icon)} <select onchange="A.cat('addons',${i},'icon',this.value)">${Object.entries(ADDON_ICONS).map(([k, l]) => opt(k, l, a.icon)).join('')}</select></td><td><input value="${esc(a.name)}" onchange="A.cat('addons',${i},'name',this.value)"></td>
-        <td><select onchange="A.cat('addons',${i},'cat',this.value)">${ADDON_CATS.map(c => opt(c, c, a.cat)).join('')}</select></td>
-        <td class="num"><input type="number" value="${a.price}" style="width:90px" onchange="A.cat('addons',${i},'price',+this.value)"></td>
-        <td><input type="checkbox" ${a.outsourced ? 'checked' : ''} onchange="A.cat('addons',${i},'outsourced',this.checked)"></td>
-        <td><input value="${esc(a.vendor || '')}" style="width:100px" onchange="A.cat('addons',${i},'vendor',this.value)"></td>
-        <td><input type="checkbox" ${a.shop ? 'checked' : ''} onchange="A.cat('addons',${i},'shop',this.checked)"></td>
-        <td>${a.shop ? `<select onchange="A.cat('addons',${i},'when',this.value)">${Object.entries(SHOP_WHEN).map(([k, l]) => opt(k, l, shopWhen(a))).join('')}</select>` : '<span class="muted small">—</span>'}</td></tr>`).join('')}</table></div>
-      <p class="small muted">飼主在商城只看得到「現在還來得及」的品項：紙紮與紀念品（腳印、毛髮）要在水化開始 2 小時前，儀式品項要在告別式 3 小時前。<br>「紀念品＋委外」會在進入第 5 階段時自動開立子單追蹤；「紙紮代燒」為外購代燒費，與服務一起開立發票。</p></div></fieldset>`);
+    <fieldset class="plain" ${can('price') ? '' : 'disabled'}>${tab ? addons : plans}</fieldset>`);
 }
 A.cat = (list, i, k, v) => { if (!guard('price')) return render(); S[list][i][k] = v; save(); render(); };
 A.addAddonItem = () => { if (!guard('price')) return; S.addons.push({ id: 'a' + uid(), name: '新品項', cat: '紀念品', price: 0, outsourced: false, shop: false, icon: 'gift' }); save(); render(); };
@@ -972,7 +993,12 @@ function viewReports() {
   const closed = S.cases.filter(c => c.closedAt?.startsWith(m));
   const created = S.cases.filter(c => c.createdAt.startsWith(m));
   const group = (arr, key, val) => { const g = {}; arr.forEach(x => { const k = key(x); g[k] = (g[k] || 0) + val(x); }); return Object.entries(g).sort((a, b) => b[1] - a[1]); };
-  const bars = (rows, fmt = v => v) => { const max = Math.max(1, ...rows.map(r => r[1])); return rows.map(([k, v]) => `<div class="hbar"><span>${esc(k)}</span><div class="track"><div class="fill" style="width:${v / max * 100}%"></div></div><span class="val">${fmt(v)}</span></div>`).join('') || '<div class="empty small">無資料</div>'; };
+  const bars = (rows, fmt = v => v, key = '') => {   // 只先看前 5 名，其餘收起來
+    const max = Math.max(1, ...rows.map(r => r[1])), one = ([k, v]) => `<div class="hbar"><span>${esc(k)}</span><div class="track"><div class="fill" style="width:${v / max * 100}%"></div></div><span class="val">${fmt(v)}</span></div>`;
+    const cut = rows.length > 6 ? 5 : 6, rest = rows.slice(cut);
+    return rows.length ? rows.slice(0, cut).map(one).join('') + (rest.length ? `<details class="mini" ${det('bar' + key)}><summary>其他 ${rest.length} 項，共 ${fmt(rest.reduce((s, r) => s + r[1], 0))}</summary>${rest.map(one).join('')}</details>` : '') : '<div class="empty small">這個月沒有資料</div>';
+  };
+  const pm = monShift(m, -1), prevRev = S.cases.flatMap(c => c.payments).filter(p => p.at.startsWith(pm)).reduce((s, p) => s + p.amount, 0);
   const byMethod = group(pays.filter(p => p.amount > 0), p => p.method + (p.online ? '（線上）' : ''), p => p.amount);
   const refundSum = -pays.filter(p => p.amount < 0).reduce((s, p) => s + p.amount, 0);
   const byPlan = group(closed, c => plan(c.planId)?.name || '未選', () => 1);
@@ -982,56 +1008,52 @@ function viewReports() {
   const conv = created.length ? Math.round(created.filter(c => c.status !== 'lead').length / created.length * 100) : 0;
   const avgFz = closed.length ? (closed.reduce((s, c) => s + freezerDays(c), 0) / closed.length).toFixed(1) : '—';
   return adminShell('reports', `
-    <div class="page-head"><div><h1>營運報表</h1><div class="muted">以收款日計營收、結案日計案量</div></div><span class="sp"></span>
-      <select onchange="UI.month=this.value;render()">${(months.includes(m) ? months : [m, ...months]).map(x => opt(x, x, m)).join('')}</select>
+    <div class="page-head"><div><h1>營運報表</h1></div><span class="sp"></span>
+      <select aria-label="月份" onchange="UI.month=this.value;render()">${(months.includes(m) ? months : [m, ...months]).map(x => opt(x, x.replace('-', ' 年 ') + ' 月', m)).join('')}</select>
       <button class="btn sec" onclick="A.exportCSV()">匯出 CSV</button></div>
-    <div class="grid g5" style="margin-bottom:14px">
-      <div class="kpi"><div class="l">${+m.slice(5)} 月營收</div><div class="v">${money(rev)}</div>${refundSum ? `<div class="small muted">已扣退款 ${money(refundSum)}</div>` : ''}</div>
-      <div class="kpi"><div class="l">結案數</div><div class="v">${closed.length}</div></div>
-      <div class="kpi"><div class="l">新進線</div><div class="v">${created.length}</div></div>
-      <div class="kpi"><div class="l">潛客轉單率</div><div class="v">${conv}%</div></div>
-      <div class="kpi"><div class="l">平均冰存天數</div><div class="v">${avgFz}</div></div>
-    </div>
+    <div class="card rhero"><div><div class="muted small">${+m.slice(5)} 月營收${m === today().slice(0, 7) ? '（到今天）' : ''}</div><div class="big">${money(rev)}</div>
+        <div class="small muted">上個月整月 ${money(prevRev)}${refundSum ? `・已扣退款 ${money(refundSum)}` : ''}</div></div>
+      <dl>${[['新進線', created.length + ' 件'], ['轉成案件', conv + '%'], ['結案', closed.length + ' 件'], ['平均冰存', avgFz === '—' ? avgFz : avgFz + ' 天']].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></div>
     <div class="grid g2">
-      <div class="card"><h3>收款方式</h3>${bars(byMethod, money)}</div>
-      <div class="card"><h3>進線來源</h3>${bars(bySource, v => v + ' 件')}</div>
-      <div class="card"><h3>結案方案分布</h3>${bars(byPlan, v => v + ' 件')}</div>
-      <div class="card"><h3>加購品銷售</h3>${bars(addonRows, money)}</div>
+      <div class="card"><h3>飼主從哪裡來</h3>${bars(bySource, v => v + ' 件', 's')}</div>
+      <div class="card"><h3>結案的方案</h3>${bars(byPlan, v => v + ' 件', 'p')}</div>
+      <div class="card"><h3>加購品銷售</h3>${bars(addonRows, money, 'a')}</div>
+      <div class="card"><h3>收款方式</h3>${bars(byMethod, money, 'm')}</div>
     </div>
-    <div class="card"><h3>轉介醫院分潤（本月結案）</h3>
-      <table><tr><th>醫院</th><th>案件</th><th class="num">分潤基準</th><th class="num">分潤金額</th></tr>
-      ${closed.filter(c => c.share).map(c => `<tr class="click" onclick="location.hash='#/case/${c.id}'"><td>${esc(hospital(c.share.hospitalId)?.name)}</td><td>${esc(c.pet.name)} <span class="mono small muted">${c.no}</span></td><td class="num">${money(c.share.base)} × ${c.share.rate}%</td><td class="num">${money(c.share.amount)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">本月無分潤</td></tr>'}
-      ${shares.length ? `<tr><th colspan="3">合計</th><th class="num">${money(shares.reduce((s, x) => s + x[1], 0))}</th></tr>` : ''}</table></div>`);
+    <div class="card"><h3>要付給轉介醫院 <span class="sp"></span><b>${money(shares.reduce((s, x) => s + x[1], 0))}</b></h3>
+      ${shares.length ? `<table>${shares.map(([h, v]) => `<tr><td>${esc(h)}</td><td class="num">${money(v)}</td></tr>`).join('')}</table>
+      <details class="mini" ${det('share')}><summary>看每件案件</summary><table><tr><th>醫院</th><th>案件</th><th class="num">方案金額 × 比例</th><th class="num">分潤</th></tr>
+      ${closed.filter(c => c.share).map(c => `<tr class="click" onclick="location.hash='#/case/${c.id}'"><td>${esc(hospital(c.share.hospitalId)?.name)}</td><td title="${c.no}">${esc(c.pet.name)}</td><td class="num">${money(c.share.base)} × ${c.share.rate}%</td><td class="num">${money(c.share.amount)}</td></tr>`).join('')}</table></details>` : '<div class="muted small">這個月沒有分潤</div>'}</div>
+    <p class="small muted">營收以收款日計算，結案與分潤以結案日計算。</p>`);
 }
 
 /* ---------- 班表與設定 ---------- */
-function viewSettings() {
+function viewSettings(tab) {
+  if (!['hospitals', 'places', 'perms'].includes(tab)) tab = '';
   const roles = ['客服', '司機', '美容師', '禮儀師', '水化技師', '精工', '店長'];
+  const srow = (s, i) => `<tr class="${isActive(s) ? '' : 'off'}"><td><input class="strong" value="${esc(s.name)}" aria-label="姓名" style="width:110px" onchange="S.staff[${i}].name=this.value;save();render()">${s.leftAt ? isActive(s) ? ` <span class="badge amber">${s.leftAt.slice(5)} 起離職</span>` : ` <span class="badge">${s.leftAt} 離職</span>` : ''}</td>
+        <td><select aria-label="職務" onchange="A.setRole(${i},this.value)">${roles.map(r => opt(r, r, s.role)).join('')}</select></td>
+        <td class="nowrap" style="text-align:right">${s.leftAt ? `<button class="btn sec sm" onclick="A.staffBack('${s.id}')">恢復在職</button>` : `<button class="linkbtn" onclick="A.staffLeave('${s.id}')">離職停用</button>`}</td></tr>`;
+  const idx = S.staff.map((s, i) => [s, i]), act = idx.filter(([s]) => isActive(s)), left = idx.filter(([s]) => !isActive(s));
+  const body = {
+    '': () => `<div class="card"><h3>在職 ${act.length} 人<span class="sp"></span><button class="btn sec sm" onclick="A.addStaff()">＋ 新增員工</button></h3>
+      <table class="quiet"><tr><th>姓名</th><th>職務</th><th></th></tr>${act.map(([s, i]) => srow(s, i)).join('')}</table>
+      ${left.length ? `<details class="mini" ${det('left')}><summary>已離職 ${left.length} 人</summary><table class="quiet">${left.map(([s, i]) => srow(s, i)).join('')}</table></details>` : ''}</div>`,
+    hospitals: () => `<div class="card"><h3>轉介醫院與分潤 <span class="sp"></span><button class="btn sec sm" onclick="S.hospitals.push({id:'hp'+uid(),name:'新醫院',share:10});save();render()">＋ 新增醫院</button></h3>
+        <table class="quiet"><tr><th>醫院</th><th class="num">分潤 %</th><th class="num">累計轉介</th></tr>
+        ${S.hospitals.map((h, i) => `<tr><td><input class="strong" value="${esc(h.name)}" aria-label="醫院名稱" onchange="S.hospitals[${i}].name=this.value;save()"></td><td class="num"><input type="number" value="${h.share}" aria-label="分潤" style="width:70px" onchange="S.hospitals[${i}].share=+this.value;save();render()"></td><td class="num">${S.cases.filter(c => c.hospitalId === h.id).length} 件</td></tr>`).join('')}</table>
+        <p class="small muted" style="margin-bottom:0">分潤用方案金額計算，不含加購與代燒。</p></div>`,
+    places: () => `<div class="card"><h3>機台與禮廳<span class="sp"></span><button class="btn sec sm" onclick="S.resources.push({id:'m'+uid(),name:'水化機 新',type:'machine'});save();render()">＋ 水化機</button><button class="btn sec sm" onclick="S.resources.push({id:'h'+uid(),name:'禮廳 新',type:'hall'});save();render()">＋ 禮廳</button></h3>
+        <table class="quiet">${S.resources.map((r, i) => `<tr><td>${ico(r.type === 'machine' ? 'drop' : 'candle')} <input class="strong" value="${esc(r.name)}" aria-label="名稱" onchange="S.resources[${i}].name=this.value;save()"></td><td class="muted">${r.type === 'machine' ? '水化機' : '禮廳'}</td></tr>`).join('')}</table></div>
+      <div class="card"><h3>${ico('snow')} 冰櫃</h3><label class="row">總格數 <input type="number" min="1" value="${S.freezerSlots}" style="width:70px" onchange="A.setFreezerSlots(this.value)"><span class="muted small">目前使用 ${S.freezerSlots - freeFreezerSlots().length} 格</span></label></div>`,
+    perms: () => `<div class="card"><table><tr><th>操作</th><th>可以操作的職務</th></tr>${Object.values(PERMS).map(p => `<tr><td>${p.name}</td><td>${p.roles.join('、')}</td></tr>`).join('')}</table>
+      <p class="small muted" style="margin-bottom:0">推進案件、派工、上傳照片、打卡、劃休所有員工都可以做，每一步都會記下是誰做的。原型用右上角「登入身分」切換；正式版每個人用自己的帳號登入。</p></div>`,
+  }[tab]();
   return adminShell('settings', `
-    <div class="page-head"><div><h1>員工與設定</h1><div class="muted">員工、轉介醫院、場地與機台</div></div></div>
-    ${roBanner('staff', '這頁只能檢視，員工、職務、分潤與設備由店長調整。')}
-    <fieldset class="plain" ${can('staff') ? '' : 'disabled'}>
-    <div class="card"><h3>員工 <span class="sp"></span><button class="btn sec sm" onclick="A.addStaff()">＋ 新增員工</button></h3>
-      <table><tr><th>姓名</th><th>職務</th><th>今天班別</th><th>狀態</th><th></th></tr>
-      ${S.staff.map((s, i) => `<tr class="${isActive(s) ? '' : 'off'}"><td><input value="${esc(s.name)}" style="width:110px" onchange="S.staff[${i}].name=this.value;save();render()"></td>
-        <td><select onchange="A.setRole(${i},this.value)">${roles.map(r => opt(r, r, s.role)).join('')}</select></td>
-        <td class="nowrap">${shiftText(rosterCode(s, today()))}</td>
-        <td class="nowrap">${!s.leftAt ? '<span class="badge green">在職</span>' : isActive(s) ? `<span class="badge amber">${s.leftAt.slice(5)} 起離職</span>` : `<span class="badge">已離職（${s.leftAt}）</span>`}</td>
-        <td class="nowrap" style="text-align:right">${s.leftAt ? `<button class="btn ghost sm" onclick="A.staffBack('${s.id}')">恢復在職</button>` : `<button class="btn ghost sm" onclick="A.staffLeave('${s.id}')">${ico('userx')} 離職停用</button>`}</td></tr>`).join('')}</table>
-      <p class="small muted" style="margin-bottom:0">排班、劃休與打卡請到「<a href="#/roster">排班與出勤</a>」。</p></div>
-    <div class="grid g2">
-      <div class="card"><h3>轉介醫院與分潤 <span class="sp"></span><button class="btn sec sm" onclick="S.hospitals.push({id:'hp'+uid(),name:'新醫院',share:10});save();render()">＋ 新增</button></h3>
-        <table><tr><th>醫院</th><th class="num">分潤 %</th><th class="num">累計轉介</th></tr>
-        ${S.hospitals.map((h, i) => `<tr><td><input value="${esc(h.name)}" onchange="S.hospitals[${i}].name=this.value;save()"></td><td class="num"><input type="number" value="${h.share}" style="width:70px" onchange="S.hospitals[${i}].share=+this.value;save();render()"></td><td class="num">${S.cases.filter(c => c.hospitalId === h.id).length}</td></tr>`).join('')}</table>
-        <p class="small muted">分潤基準：方案金額（不含加購與代燒）。可依合約調整。</p></div>
-      <div class="card"><h3>場地、機台與冰櫃</h3>
-        <table>${S.resources.map((r, i) => `<tr><td><input value="${esc(r.name)}" onchange="S.resources[${i}].name=this.value;save()"></td><td>${r.type === 'machine' ? '水化機' : '禮廳'}</td></tr>`).join('')}</table>
-        <div class="row" style="margin-top:8px"><button class="btn sec sm" onclick="S.resources.push({id:'m'+uid(),name:'水化機 新',type:'machine'});save();render()">＋ 水化機</button><button class="btn sec sm" onclick="S.resources.push({id:'h'+uid(),name:'禮廳 新',type:'hall'});save();render()">＋ 禮廳</button>
-          <span class="sp"></span>冰櫃格數 <input type="number" min="1" value="${S.freezerSlots}" style="width:70px" onchange="A.setFreezerSlots(this.value)"></div></div>
-    </div></fieldset>
-    <div class="card"><h3>${ico('lock')} 權限（依職務）</h3>
-      <table><tr><th>操作</th><th>可以操作的職務</th></tr>${Object.values(PERMS).map(p => `<tr><td>${p.name}</td><td>${p.roles.join('、')}</td></tr>`).join('')}</table>
-      <p class="small muted" style="margin-bottom:0">其他操作（推進案件、派工、上傳照片、打卡、申請劃休）所有員工都可以做，每一步都會記下是誰做的。原型用右上角「登入身分」切換；正式版是每個人用自己的帳號登入。</p></div>`);
+    <div class="page-head"><div><h1>員工與設定</h1></div></div>
+    ${tabs('settings', tab, [['', '員工'], ['hospitals', '轉介醫院'], ['places', '場地與冰櫃'], ['perms', '權限']])}
+    ${tab === 'perms' ? '' : roBanner('staff', '這頁只能檢視，員工、職務、分潤與設備由店長調整。')}
+    <fieldset class="plain" ${can('staff') ? '' : 'disabled'}>${body}</fieldset>`);
 }
 A.setRole = (i, v) => {
   if (!guard('staff')) return render();
@@ -1165,72 +1187,100 @@ A.ics = id => {
 };
 
 /* ---------- 排班與出勤（月曆輪休＋LINE 打卡） ---------- */
-function viewRoster() {
-  const m = UI.rosterMonth || monthOf(today()), dates = monthDates(m), brush = UI.brush || '休', d0 = today();
-  const iss = rosterIssues(m);
-  const ad = UI.attDate && UI.attDate < d0 ? UI.attDate : d0, isToday = ad === d0, todo = punchTodo(monthOf(d0));
-  const flog = (S.punchLog || []).filter(x => monthOf(x.date) === m).sort((a, b) => b.at.localeCompare(a.at));
-  const coverBad = new Set(iss.filter(x => x.type === 'cover').map(x => x.date));
-  const cellBad = new Set(iss.filter(x => x.sid).map(x => x.sid + '|' + x.date));
+/* 三件不同的事分三個分頁：今天誰在、這個月怎麼排、月底結算。
+   店長以外的人只需要自己的班表與出勤，所以沒有「今天出勤」，統計也只看自己的。 */
+const shBadge = code => `<span class="sh sh-${code}">${code === '班' ? '固' : code}</span>`;
+function viewRoster(tab) {
+  const boss = isBoss();
+  if (boss ? !['plan', 'stats'].includes(tab) : tab !== 'stats') tab = boss ? '' : 'plan';
+  const d0 = today(), m = UI.rosterMonth || monthOf(d0);
   const pend = S.leaveReqs.filter(r => r.status === 'pending').sort((a, b) => a.date.localeCompare(b.date));
-  const hist = S.leaveReqs.filter(r => r.status !== 'pending').slice(-4).reverse();
-  const L = lockAttr('roster');
+  const todo = boss ? punchTodo(monthOf(d0)).filter(t => t.date < d0) : [];
   const ocPend = Object.entries(S.oncallPending || {}).filter(([k, from]) => k.slice(0, 10) >= d0 && oncallOf(k.slice(0, 10), k.slice(11)) !== from);
-  const sb = code => `<span class="sh sh-${code}">${code === '班' ? '固' : code}</span>`;
-  const attBadges = a => {
-    const sh = SHIFTS[a.code], b = [];
-    if (!sh.work && !a.in) b.push(`<span class="badge">${sh.name}</span>`);
+  const x = { boss, d0, m, dates: monthDates(m), pend, todo, ocPend };
+  const nav = `<div class="row mnav"><button class="btn sec sm" aria-label="上個月" onclick="UI.rosterMonth=monShift('${m}',-1);render()">${ico('left')}</button><b>${m.replace('-', ' 年 ')} 月</b><button class="btn sec sm" aria-label="下個月" onclick="UI.rosterMonth=monShift('${m}',1);render()">${ico('right')}</button></div>`;
+  return adminShell('roster', `
+    <div class="page-head"><div><h1>排班與出勤</h1></div><span class="sp"></span>${tab ? nav : ''}</div>
+    ${tabs('roster', tab, boss ? [['', '今天出勤', pend.length + todo.length], ['plan', '班表'], ['stats', '月統計']] : [['plan', '班表'], ['stats', '我的出勤']])}
+    ${tab === 'plan' ? rosterPlan(x) : tab === 'stats' ? rosterStats(x) : rosterToday(x)}`);
+}
+/* ---- 今天出勤（店長） ---- */
+function rosterToday({ d0, pend, todo, ocPend }) {
+  const ad = UI.attDate && UI.attDate < d0 ? UI.attDate : d0, isToday = ad === d0;
+  const bad = ['未打卡', '缺下班卡', '位置異常'];
+  const state = a => {
+    const b = [], sh = SHIFTS[a.code];
     if (a.flags.includes('未打卡')) b.push('<span class="badge red">未打卡</span>');
-    else if (a.in && !a.out) b.push('<span class="badge blue">上班中</span>');
     if (a.late) b.push(`<span class="badge amber">遲到 ${a.late} 分</span>`);
-    if (a.out) b.push(`<span class="badge green">已下班 ${(a.worked / 60).toFixed(1)}h</span>`);
-    if (a.ot) b.push(`<span class="badge amber">加班 ${(a.ot / 60).toFixed(1)}h</span>`);
     a.flags.filter(f => !['未打卡', '已更正'].includes(f)).forEach(f => b.push(`<span class="badge amber">${f}</span>`));
-    if (a.fixes.length) b.push(`<span class="badge" title="${esc(a.fixes.map(fixText).join('\n'))}">${ico('settings')} 店長已更正</span>`);
-    if (a.oncall) b.push(`<span class="badge">${ico('moon')} ${a.date === today() ? '今晚' : '當晚'}待命</span>`);
-    return b.join(' ') || '<span class="muted small">尚未到上班時間</span>';
+    const t = [a.out ? `已下班 ${(a.worked / 60).toFixed(1)} 小時` : a.in ? '上班中' : !sh.work ? sh.name : a.flags.includes('未打卡') ? '' : '還沒到上班時間', a.ot ? `加班 ${(a.ot / 60).toFixed(1)} 小時` : '', a.oncall ? (isToday ? '今晚待命' : '當晚待命') : ''].filter(Boolean).join('・');
+    return `${b.join(' ')} <span class="muted small">${t}</span>${a.fixes.length ? ` <span class="fixmark" title="${esc(a.fixes.map(fixText).join('\n'))}">已更正</span>` : ''}`;
   };
-  const report = S.staff.filter(st => !st.leftAt || st.leftAt > dates[0]).map(st => {
+  const all = S.staff.filter(st => isActive(st, ad)).map(st => { const a = attendanceOf(st.id, ad); a.date = ad; return { st, a, bad: a.flags.some(f => bad.includes(f)) }; });
+  const off = all.filter(r => !SHIFTS[r.a.code].work && !r.a.in && !r.bad), on = all.filter(r => !off.includes(r)).sort((p, q) => q.bad - p.bad || !!q.a.late - !!p.a.late);
+  const row = ({ st, a, bad }) => `<tr><td><b>${esc(st.name)}</b> <span class="muted small">${st.role}</span></td><td class="nowrap">${shBadge(a.code)} <span class="small muted">${SHIFTS[a.code].start ? SHIFTS[a.code].start + '–' + SHIFTS[a.code].end : ''}</span></td><td class="nowrap mono">${a.in || a.out ? `${a.in ? hm(a.in) : '？'} – ${a.out ? hm(a.out) : ''}` : ''}</td><td>${state(a)}</td>
+    <td class="nowrap" style="text-align:right"><button class="${bad ? 'btn sec sm' : 'linkbtn'}" onclick="A.fixPunch('${st.id}','${ad}')">${bad ? '處理' : '修改'}</button></td></tr>`;
+  const todoRow = t => `<div class="arow"><span class="dot amber"></span><b>${esc(staffName(t.sid))}</b><span class="t">${t.date.slice(5)} ${t.flags.join('、')}</span><button class="btn sec sm" onclick="A.fixPunch('${t.sid}','${t.date}')">補登</button></div>`;
+  const n = pend.length + todo.length + (ocPend.length ? 1 : 0), iss = rosterIssues(monthOf(d0)).length;
+  return `<div class="cols">
+    <div class="card"><h3>${ico('usercheck')} ${isToday ? '今天' : ad} <span class="muted small" style="font-weight:400">${dowLabel(ad)}・排班 ${all.filter(r => SHIFTS[r.a.code].work).length} 人</span><span class="sp"></span>${isToday ? '' : `<button class="linkbtn" onclick="UI.attDate=null;render()">回到今天</button>`}<input type="date" class="attdate" aria-label="看其他日期" value="${ad}" max="${d0}" onchange="UI.attDate=this.value;render()"></h3>
+      ${on.length ? `<table class="att">${on.map(row).join('')}</table>` : '<div class="empty">這天沒有人上班</div>'}
+      ${off.length ? `<details class="mini" ${det('attoff')}><summary>休假 ${off.length} 人：${off.map(r => esc(r.st.name)).join('、')}</summary><table class="att">${off.map(row).join('')}</table></details>` : ''}
+      <div class="small muted" style="margin-top:8px">${ico('moon')} ${isToday ? '今晚' : '當晚'}待命：${S.oncallRoles.map(r => `${r} ${esc(staffName(oncallOf(ad, r))) || '<b class="red">還沒排</b>'}`).join('・') || '—'}</div></div>
+    <div class="card"><h3>${ico('alert')} 等你處理 <span class="badge">${n}</span></h3>
+      ${pend.map(r => { const im = leaveImpact(r); return `<div class="arow lv"><span class="dot ${im.short ? 'red' : 'amber'}"></span><div class="t"><b>${esc(staffName(r.staffId))}</b> 想休 ${r.date.slice(5)} ${dowLabel(r.date)}（${SHIFTS[r.type].name}）${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ''}
+        ${im.short ? `<div class="small red">核准後當天${staff(r.staffId).role}只剩 ${im.left} 人</div>` : ''}${im.jobs ? `<div class="small muted">當天 ${im.jobs} 個派工會自動改派</div>` : ''}
+        <div class="row" style="margin-top:6px"><button class="btn sm" onclick="A.leaveDecide('${r.id}',true)">核准</button><button class="btn sec sm" onclick="A.leaveDecide('${r.id}',false)">退回</button></div></div></div>`; }).join('')}
+      ${ocPend.length ? `<div class="arow"><span class="dot amber"></span><span class="t">夜間待命改了 ${ocPend.length} 天，還沒通知當事人</span><button class="btn sec sm" onclick="A.oncallNotify()">通知</button></div>` : ''}
+      ${todo.slice(0, 4).map(todoRow).join('')}
+      ${todo.length > 4 ? `<details class="mini" ${det('attodo')}><summary>還有 ${todo.length - 4} 筆打卡要補登</summary>${todo.slice(4).map(todoRow).join('')}</details>` : ''}
+      ${n ? '' : '<div class="empty">目前沒有要處理的事</div>'}
+      ${iss ? `<div class="small" style="margin-top:8px"><a href="#/roster/plan">班表有 ${iss} 項需要確認</a></div>` : ''}</div></div>`;
+}
+/* ---- 班表 ---- */
+function rosterPlan({ boss, d0, m, dates, ocPend }) {
+  const edit = boss && UI.rosterEdit, brush = UI.brush || '休', iss = rosterIssues(m), me = actor();
+  const cellBad = new Set(iss.filter(x => x.sid).map(x => x.sid + '|' + x.date));
+  const coverOf = (role, d) => S.staff.filter(s => s.role === role && ['早', '晚', '班'].includes(rosterCode(s, d))).length;
+  const short = role => dates.some(d => coverOf(role, d) < (S.minCover[role] || 0));
+  const pst = d => d < d0 ? 'pst' : '';
+  const next = Array.from({ length: 14 }, (_, i) => dayOffset(i)), reqs = S.leaveReqs.filter(r => r.staffId === me.id && r.date >= d0).sort((a, b) => a.date.localeCompare(b.date));
+  const mine = boss ? '' : `<div class="card"><h3>${ico('calday')} 我接下來兩週</h3>
+      <div class="myweek">${next.map(d => { const c = rosterCode(me, d), w = isWork(c); return `<div class="${w ? '' : 'rest'} ${d === d0 ? 'today' : ''}"><span>${d === d0 ? '今天' : d.slice(5)}<br>${dowLabel(d)}</span><b>${w ? SHIFTS[c].start : SHIFTS[c].name.slice(0, 2)}</b>${isOncall(me.id, d) ? `<em>${ico('moon')} 待命</em>` : ''}</div>`; }).join('')}</div>
+      ${reqs.length ? `<div class="small" style="margin-top:8px">我的劃休：${reqs.map(r => `${r.date.slice(5)} ${{ pending: '等店長核准', approved: '已核准', rejected: '已退回' }[r.status] || '已退回'}`).join('、')}</div>` : ''}
+      <div class="small muted" style="margin-top:6px">打卡與劃休請用員工 LINE。</div></div>`;
+  return `${mine}
+    <div class="card"><h3>${ico('roster')} ${+m.slice(5)} 月班表<span class="sp"></span>${boss ? edit ? `<button class="btn sec sm" onclick="A.autoRoster('${m}')">自動排班</button><button class="btn sm" onclick="UI.rosterEdit=false;render()">完成</button>` : `<button class="btn sec sm" onclick="UI.rosterEdit=true;render()">編輯班表</button>` : ''}</h3>
+      ${S.rostered[m] ? '' : `<div class="warnbox row">這個月還沒排班，下面先顯示每個人的固定上班日。${boss ? `<span class="sp"></span><button class="btn sm" onclick="A.autoRoster('${m}')">自動排班</button>` : ''}</div>`}
+      ${boss && ocPend.length ? `<div class="warnbox row">夜間待命改了 ${ocPend.length} 天，還沒通知當事人。<span class="sp"></span><button class="btn sm" onclick="A.oncallNotify()">通知待命異動</button></div>` : ''}
+      ${boss && iss.length ? `<details class="mini issuebox" ${det('iss', iss.length <= 3)}><summary><b>${iss.length} 項需要確認</b></summary><ul class="issues">${iss.map(x => `<li class="t-${x.type}">${x.caseId ? `<a href="#/case/${x.caseId}">${esc(x.msg)}</a>` : esc(x.msg)}</li>`).join('')}</ul></details>` : ''}
+      ${edit ? `<div class="row brushes"><span class="small">先選班別，再點格子：</span>${BRUSH_CODES.map(c => `<button class="brush ${c === brush ? 'on' : ''}" aria-pressed="${c === brush}" onclick="UI.brush='${c}';render()">${shBadge(c)} ${shiftText(c)}</button>`).join('')}</div>` : ''}
+      <div class="roster-wrap"><table class="roster ${edit ? 'edit' : ''}"><tr><th class="nm">員工</th>${dates.map(d => `<th class="${d === d0 ? 'today' : ''} ${dowMon(d) > 4 ? 'we' : ''} ${pst(d)}">${+d.slice(8)}<br><span>${WD[parseDate(d).getDay()]}</span></th>`).join('')}<th class="sum">上班</th><th class="sum">休</th></tr>
+        ${S.staff.filter(st => !st.leftAt || st.leftAt > dates[0]).sort((a, b) => boss ? 0 : (b.id === me.id) - (a.id === me.id)).map(st => `<tr class="${!boss && st.id === me.id ? 'me' : ''}"><td class="nm">${esc(st.name)}<span class="muted small"> ${st.role}${st.leftAt ? `・${st.leftAt.slice(5)} 離職` : ''}</span></td>${dates.map(d => { const c = rosterCode(st, d), oc = isOncall(st.id, d); return `<td class="rc sh-${c} ${d === d0 ? 'today' : ''} ${pst(d)} ${boss && cellBad.has(st.id + '|' + d) ? 'bad' : ''} ${oc ? 'oc' : ''}" ${edit ? `onclick="A.paint('${st.id}','${d}')"` : ''} title="${esc(st.name)} ${d} ${shiftText(c)}${oc ? '＋夜間待命' : ''}">${c === '班' ? '固' : c}</td>`; }).join('')}
+          <td class="sum">${dates.filter(d => isWork(rosterCode(st, d))).length}</td><td class="sum">${dates.filter(d => !isWork(rosterCode(st, d))).length}</td></tr>`).join('')}
+        ${S.oncallRoles.map(role => `<tr class="ocrow"><td class="nm small">${ico('moon')} 夜間待命・${role}</td>${dates.map(d => { const id = oncallOf(d, role); return `<td class="occ ${id ? '' : 'short'} ${pst(d)}" ${edit ? `onclick="A.cycleOncall('${d}','${role}')"` : ''} title="${d} 夜間待命：${id ? esc(staffName(id)) : '未排'}${edit ? '（點一下換人，改完再一次通知）' : ''}">${id ? esc(staffName(id).slice(0, 1)) : '—'}</td>`; }).join('')}<td class="sum nowrap" colspan="2">${S.staff.filter(s => s.role === role).map(s => `${esc(s.name.slice(0, 1))}${dates.filter(d => oncallOf(d, role) === s.id).length}`).join(' ')}</td></tr>`).join('')}
+        ${!boss ? '' : COVER_ROLES.filter(role => edit || short(role)).map(role => `<tr class="cover"><td class="nm small">${role}在班人數</td>${dates.map(d => { const n = coverOf(role, d); return `<td class="${n < (S.minCover[role] || 0) ? 'short' : ''} ${pst(d)}">${n}</td>`; }).join('')}<td></td><td></td></tr>`).join('')}
+      </table></div>
+      <div class="legend rl">${['早', '晚', '例', '休', '特', '假'].map(c => `<span>${shBadge(c)} ${shiftText(c)}</span>`).join('')}<span><i class="ocd"></i>夜間待命</span></div>
+      ${boss ? `<details class="mini" ${det('rrule')}><summary>排班規則設定</summary>
+        <div class="row" style="margin-top:6px"><span class="small muted" style="width:96px">每天最低人力</span>${COVER_ROLES.map(r => `<label class="small">${r} <input type="number" min="0" max="5" value="${S.minCover[r] || 0}" style="width:48px" onchange="S.minCover['${r}']=+this.value;save();render()"></label>`).join('')}</div>
+        <div class="row" style="margin-top:6px"><span class="small muted" style="width:96px">夜間待命職務</span>${ONCALL_ROLE_CHOICES.map(r => `<label class="small"><input type="checkbox" ${S.oncallRoles.includes(r) ? 'checked' : ''} onchange="A.oncallRole('${r}',this.checked,'${m}')"> ${r}</label>`).join('')}</div>
+        <ul class="small muted" style="margin:8px 0 0;padding-left:18px"><li>每人每週休 2 天（1 例假＋1 休息日），休假日每週往後輪一天；已有派工的日子不排休，已核准的劃休優先。</li><li>夜間待命只排當天上白天班的人，大家輪流，盡量不連兩晚。</li><li>把有派工的日子改成休假，會自動改派給其他在班的人。</li></ul></details>` : ''}</div>`;
+}
+/* ---- 月統計 ---- */
+function rosterStats({ boss, d0, m, dates }) {
+  const me = actor().id;
+  const flog = (S.punchLog || []).filter(x => monthOf(x.date) === m && (boss || x.staffId === me)).sort((a, b) => b.at.localeCompare(a.at));
+  const report = S.staff.filter(st => (boss || st.id === me) && (!st.leftAt || st.leftAt > dates[0])).map(st => {
     const ds = dates.filter(d => d <= d0), att = ds.map(d => attendanceOf(st.id, d));
     return { st, sched: ds.filter(d => isWork(rosterCode(st, d))).length, days: att.filter(a => a.in).length, lateN: att.filter(a => a.late).length, lateM: att.reduce((s, a) => s + a.late, 0), ot: att.reduce((s, a) => s + a.ot, 0), oc: ds.filter(d => isOncall(st.id, d)).length, coN: att.reduce((s, a) => s + a.callouts.length, 0), coM: att.reduce((s, a) => s + a.calloutMins, 0), abn: att.reduce((s, a) => s + a.flags.filter(f => ['未打卡', '缺下班卡', '位置異常'].includes(f)).length, 0) };
   });
-  return adminShell('roster', `
-    <div class="page-head"><div><h1>排班與出勤</h1><div class="muted">月曆排班、每週輪休；員工用員工 LINE 帳號打卡與劃休。自動派工只會派給「該時段在班」的人</div></div>
-      <div class="row"><button class="btn sec" onclick="UI.rosterMonth=monShift('${m}',-1);render()">${ico('left')} 上月</button><b style="min-width:84px;text-align:center">${m.replace('-', ' 年 ')} 月</b><button class="btn sec" onclick="UI.rosterMonth=monShift('${m}',1);render()">下月 ${ico('right')}</button></div></div>
-    ${roBanner('roster', '可以查看班表與出勤；排班、核准劃休、補登打卡與夜間待命由店長操作。自己的打卡與劃休請用員工 LINE。')}
-    <div class="card"><h3>${ico('usercheck')} ${isToday ? '今日出勤' : '出勤紀錄'} <input type="date" class="attdate" value="${ad}" max="${d0}" onchange="UI.attDate=this.value;render()">${isToday ? '' : ` <button class="btn ghost sm" onclick="UI.attDate=null;render()">回到今天</button>`}<span class="sp"></span><span class="small">${ico('moon')} ${isToday ? '今晚' : '當晚'}待命：${S.oncallRoles.map(r => `${r} <b>${esc(staffName(oncallOf(ad, r)) || '未排')}</b>`).join('、') || '—'}</span></h3>
-      <table><tr><th>員工</th><th>班別</th><th>上班</th><th>下班</th><th>狀態</th><th></th></tr>
-      ${S.staff.filter(st => isActive(st, ad)).map(st => { const a = attendanceOf(st.id, ad); a.date = ad; const fx = t => a.fixes.some(x => x.type === t) ? ` <span class="fixmark" title="店長更正">補</span>` : ''; return `<tr class="${a.flags.some(f => ['未打卡', '缺下班卡'].includes(f)) ? 'warnrow' : ''}"><td>${esc(st.name)} <span class="muted small">${st.role}</span></td><td>${sb(a.code)} <span class="small">${SHIFTS[a.code].start ? SHIFTS[a.code].start + '–' + SHIFTS[a.code].end : ''}</span></td><td>${a.in ? hm(a.in) : '—'}${fx('in')}</td><td>${a.out ? hm(a.out) : '—'}${fx('out')}</td><td>${attBadges(a)}</td>
-        <td class="nowrap" style="text-align:right"><button class="btn ghost sm" ${L} onclick="A.fixPunch('${st.id}','${ad}')">補登／修改</button>${isToday && isWork(a.code) && !a.out ? ` <button class="btn ghost sm" ${L} onclick="A.leaveToday('${st.id}')">請假並改派</button>` : ''}</td></tr>`; }).join('')}</table>
-      ${todo.length ? `<div class="todo"><span class="small"><b>${monthOf(d0).slice(5)} 月待補登 ${todo.length} 筆：</b></span>${todo.slice(0, 8).map(t => `<button class="todochip" ${L} onclick="UI.attDate='${t.date}';render();A.fixPunch('${t.sid}','${t.date}')">${esc(staffName(t.sid))} ${t.date.slice(5)} ${t.flags.join('、')}</button>`).join('')}${todo.length > 8 ? `<span class="small muted">還有 ${todo.length - 8} 筆</span>` : ''}</div>` : ''}</div>
-    <div class="grid g2">
-      <div class="card"><h3>${ico('beach')} 劃休申請 ${pend.length ? `<span class="badge red">${pend.length}</span>` : ''}</h3>
-        ${pend.length ? `<table>${pend.map(r => { const im = leaveImpact(r); return `<tr><td><b>${esc(staffName(r.staffId))}</b> ${r.date.slice(5)} ${dowLabel(r.date)}・${SHIFTS[r.type].name}${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ''}
-          ${im.short ? `<div class="small" style="color:var(--red)">核准後當天${staff(r.staffId).role}只剩 ${im.left} 人</div>` : ''}${im.jobs ? `<div class="small" style="color:var(--amber)">當天有 ${im.jobs} 個派工，核准後自動改派</div>` : ''}</td>
-          <td class="nowrap" style="text-align:right"><button class="btn sm" ${L} onclick="A.leaveDecide('${r.id}',true)">核准</button> <button class="btn ghost sm" ${L} onclick="A.leaveDecide('${r.id}',false)">退回</button></td></tr>`; }).join('')}</table>` : '<div class="muted small">沒有待審的申請</div>'}
-        ${hist.length ? `<div class="small muted" style="margin-top:8px">最近處理：${hist.map(r => `${esc(staffName(r.staffId))} ${r.date.slice(5)} ${r.status === 'approved' ? '已核准' : '已退回'}${r.by ? `（${esc(staff(r.by)?.name || r.by)}）` : ''}`).join('、')}</div>` : ''}
-        <p class="small muted" style="margin-bottom:0">員工在員工 LINE 帳號按「劃休」送出申請；結果放在系統收件匣。</p></div>
-      <div class="card"><h3>${ico('alert')} 規則檢查 ${iss.length ? `<span class="badge red">${iss.length}</span>` : '<span class="badge green">全部符合</span>'}</h3>
-        ${iss.length ? `<ul class="issues">${iss.slice(0, 12).map(x => `<li class="t-${x.type}">${x.caseId ? `<a href="#/case/${x.caseId}">${esc(x.msg)}</a>` : esc(x.msg)}</li>`).join('')}</ul>${iss.length > 12 ? `<div class="small muted">還有 ${iss.length - 12} 項</div>` : ''}` : '<div class="muted small">一例一休、連續上班、最低人力、派工時段都沒有問題</div>'}
-        <div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="small">夜間待命職務</span>${ONCALL_ROLE_CHOICES.map(r => `<label class="small"><input type="checkbox" ${L} ${S.oncallRoles.includes(r) ? 'checked' : ''} onchange="A.oncallRole('${r}',this.checked,'${m}')"> ${r}</label>`).join('')}</div>
-        <div class="row" style="margin-top:6px;flex-wrap:wrap"><span class="small">每天最低人力</span>${COVER_ROLES.map(r => `<label class="small">${r} <input type="number" ${L} min="0" max="5" value="${S.minCover[r] || 0}" style="width:48px" onchange="S.minCover['${r}']=+this.value;save();render()"></label>`).join('')}</div></div>
-    </div>
-    <div class="card"><h3>${ico('roster')} ${m.slice(5)} 月班表 <span class="sp"></span><button class="btn sec sm" ${L} onclick="A.autoRoster('${m}')">自動排班（輪休）</button></h3>
-      ${S.rostered[m] ? '' : `<div class="warnbox">這個月還沒排班，下面顯示的是每個人的固定上班日，也還沒有夜間待命。按「自動排班」排出輪休班表（已核准的劃休會保留）。</div>`}
-      ${ocPend.length ? `<div class="warnbox row">夜間待命改了 ${ocPend.length} 天，還沒通知當事人。<span class="sp"></span><button class="btn sm" ${L} onclick="A.oncallNotify()">通知待命異動</button></div>` : ''}
-      <div class="row brushes"><span class="small">點選班別，再點格子套用：</span>${BRUSH_CODES.map(c => `<button class="brush ${c === brush ? 'on' : ''}" ${L} onclick="UI.brush='${c}';render()">${sb(c)} ${shiftText(c)}</button>`).join('')}</div>
-      <div class="roster-wrap"><table class="roster"><tr><th class="nm">員工</th>${dates.map(d => `<th class="${d === d0 ? 'today' : ''} ${dowMon(d) > 4 ? 'we' : ''}">${+d.slice(8)}<br><span>${WD[parseDate(d).getDay()]}</span></th>`).join('')}<th class="sum">上班</th><th class="sum">休</th></tr>
-        ${S.staff.filter(st => !st.leftAt || st.leftAt > dates[0]).map(st => `<tr><td class="nm">${esc(st.name)}<span class="muted small"> ${st.role}${st.leftAt ? `・${st.leftAt.slice(5)} 離職` : ''}</span></td>${dates.map(d => { const c = rosterCode(st, d); return `<td class="rc sh-${c} ${d === d0 ? 'today' : ''} ${cellBad.has(st.id + '|' + d) ? 'bad' : ''} ${isOncall(st.id, d) ? 'oc' : ''}" onclick="A.paint('${st.id}','${d}')" title="${esc(st.name)} ${d} ${shiftText(c)}${isOncall(st.id, d) ? '＋夜間待命' : ''}">${c === '班' ? '固' : c}</td>`; }).join('')}
-          <td class="sum">${dates.filter(d => isWork(rosterCode(st, d))).length}</td><td class="sum">${dates.filter(d => !isWork(rosterCode(st, d))).length}</td></tr>`).join('')}
-        ${S.oncallRoles.map(role => `<tr class="ocrow"><td class="nm small">${ico('moon')} 夜間待命・${role}</td>${dates.map(d => { const id = oncallOf(d, role); return `<td class="occ ${id ? '' : 'short'}" onclick="A.cycleOncall('${d}','${role}')" title="${d} 夜間待命：${id ? esc(staffName(id)) : '未排'}（點一下換人，改完按「通知待命異動」一次通知）">${id ? esc(staffName(id).slice(0, 1)) : '—'}</td>`; }).join('')}<td class="sum">${S.staff.filter(s => s.role === role).map(s => `${esc(s.name.slice(0, 1))}${dates.filter(d => oncallOf(d, role) === s.id).length}`).join(' ')}</td><td></td></tr>`).join('')}
-        ${COVER_ROLES.map(role => `<tr class="cover"><td class="nm small">${role}在班</td>${dates.map(d => { const n = S.staff.filter(s => s.role === role && ['早', '晚', '班'].includes(rosterCode(s, d))).length; return `<td class="${n < (S.minCover[role] || 0) ? 'short' : ''}">${n}</td>`; }).join('')}<td></td><td></td></tr>`).join('')}
-      </table></div>
-      <p class="small muted" style="margin-bottom:0">自動排班：每人每週休 2 天（1 例假＋1 休息日），休假日每週往後輪一天；已有派工的日子不排休，已核准的劃休優先。夜間待命也會自動排：只排當天有上白天班的人（例假、休假不排），大家輪流、盡量不連兩晚，月底次數平均；點「夜間待命」那一列可以換人。把有派工的日子改成休假時，會自動改派給其他在班的人。</p></div>
-    <div class="card"><h3>${ico('punch')} ${m.slice(5)} 月出勤統計 <span class="sp"></span><button class="btn sec sm" onclick="A.exportPunch('${m}')">${ico('export')} 匯出出勤紀錄 CSV</button></h3>
-      <table><tr><th>員工</th><th class="num">排班天數</th><th class="num">出勤天數</th><th class="num">遲到</th><th class="num">加班</th><th class="num">夜間待命</th><th class="num">異常</th></tr>
-      ${report.map(r => `<tr><td>${esc(r.st.name)} <span class="muted small">${r.st.role}</span></td><td class="num">${r.sched}</td><td class="num">${r.days}</td><td class="num">${r.lateN ? `${r.lateN} 次／${r.lateM} 分` : '—'}</td><td class="num">${r.ot ? (r.ot / 60).toFixed(1) + ' h' : '—'}</td><td class="num">${r.oc ? `${r.oc} 晚${r.coN ? `<div class="small muted">出勤 ${r.coN} 次／${(r.coM / 60).toFixed(1)} h</div>` : ''}` : '—'}</td><td class="num">${r.abn ? `<span class="badge amber">${r.abn}</span>` : '—'}</td></tr>`).join('')}</table>
-      ${flog.length ? `<details class="fixlog"><summary>${ico('settings')} ${m.slice(5)} 月打卡更正紀錄（${flog.length} 筆）</summary><table><tr><th>更正時間</th><th>員工</th><th>出勤日</th><th>內容</th><th>更正人</th></tr>${flog.map(x => `<tr><td class="nowrap">${nice(x.at).slice(5)}</td><td>${esc(staffName(x.staffId))}</td><td>${x.date.slice(5)}</td><td>${esc(fixText(x))}</td><td>${esc(staffName(x.by) || '—')}</td></tr>`).join('')}</table></details>` : ''}
-      <p class="small muted" style="margin-bottom:0">統計到今天為止。勞基法第 30 條要求出勤紀錄記到分鐘並保存 5 年；匯出的 CSV 可交給會計算薪，店長補登或修改的內容會寫在備註欄。加班以班內 9 小時（含 1 小時休息）之後起算；夜間待命被叫出勤與休假日出勤全部算加班（已含在加班欄）。待命津貼依公司規定另計。</p></div>`);
+  const z = (v, t) => v ? t : '<span class="nil">0</span>';
+  return `<div class="card"><h3>${ico('punch')} ${+m.slice(5)} 月出勤${m === monthOf(d0) ? '（到今天）' : ''}<span class="sp"></span>${boss ? `<button class="btn sec sm" onclick="A.exportPunch('${m}')">${ico('export')} 匯出 CSV</button>` : ''}</h3>
+      <div class="tscroll"><table><tr><th>員工</th><th class="num">出勤／排班</th><th class="num">遲到</th><th class="num">加班</th><th class="num">夜間待命</th><th class="num">待補登</th></tr>
+      ${report.map(r => `<tr><td>${esc(r.st.name)} <span class="muted small">${r.st.role}</span></td><td class="num">${r.days}／${r.sched} 天</td><td class="num">${z(r.lateN, `${r.lateN} 次・${r.lateM} 分`)}</td><td class="num">${z(r.ot, (r.ot / 60).toFixed(1) + ' 小時')}</td><td class="num">${z(r.oc, `${r.oc} 晚${r.coN ? `<div class="small muted">被叫出勤 ${r.coN} 次・${(r.coM / 60).toFixed(1)} 小時</div>` : ''}`)}</td><td class="num">${z(r.abn, `<span class="badge amber">${r.abn}</span>`)}</td></tr>`).join('')}</table></div>
+      ${flog.length ? `<details class="fixlog" ${det('flog')}><summary>打卡更正紀錄（${flog.length} 筆）</summary><table><tr><th>更正時間</th><th>員工</th><th>出勤日</th><th>內容</th><th>更正人</th></tr>${flog.map(x => `<tr><td class="nowrap">${nice(x.at).slice(5)}</td><td>${esc(staffName(x.staffId))}</td><td>${x.date.slice(5)}</td><td>${esc(fixText(x))}</td><td>${esc(staffName(x.by) || '—')}</td></tr>`).join('')}</table></details>` : ''}
+      <details class="mini" ${det('calc')}><summary>怎麼計算的？</summary><ul class="small muted" style="margin:4px 0 0;padding-left:18px"><li>加班從班內 9 小時（含 1 小時休息）之後起算；夜間待命被叫出勤、休假日出勤全部算加班。</li><li>待命津貼依公司規定另計。</li>${boss ? '<li>勞基法第 30 條要求出勤紀錄記到分鐘並保存 5 年；匯出的 CSV 可以交給會計算薪，補登與修改的內容寫在備註欄。</li>' : ''}</ul></details></div>`;
 }
 A.paint = (sid, d) => {
   if (!guard('roster')) return;
@@ -1330,7 +1380,7 @@ A.fixPunch = (sid, d) => {
     <div class="row reasons">${FIX_REASONS.map(r => `<button class="todochip" onclick="$('#fxReason').value='${r}'">${r}</button>`).join('')}</div>
     ${a.fixes.length ? `<div class="small muted" style="margin-top:8px"><b>這天的更正紀錄</b><br>${a.fixes.map(x => `${nice(x.at).slice(5)} ${esc(staffName(x.by) || '')}：${esc(fixText(x))}`).join('<br>')}</div>` : ''}
     <p class="small muted">原始打卡不會刪除，會標成「已更正」保留下來；清空時間＝刪除該筆打卡。儲存後會通知${esc(st.name)}（系統收件匣，不發 LINE）。</p>
-    <div class="row end"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn" onclick="A.fixPunchSave('${sid}','${d}')">儲存更正</button></div>`);
+    <div class="row">${d === today() && isWork(a.code) && !a.out ? `<button class="btn sec" onclick="closeModal();A.leaveToday('${sid}')">今天請假，工作改派</button>` : ''}<span class="sp"></span><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn" onclick="A.fixPunchSave('${sid}','${d}')">儲存更正</button></div>`);
 };
 A.fixPunchSave = (sid, d) => {
   const r = fixPunches(sid, d, { in: $('#fxIn').value, out: $('#fxOut').value }, $('#fxReason').value, !!$('#fxLoc')?.checked);

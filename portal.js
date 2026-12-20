@@ -35,25 +35,28 @@ function pHome() {
 
 function pConsult() {
   return portalShell('consult', `<div class="pcard" style="max-width:640px;margin:0 auto">
-    <h2>線上諮詢預約</h2><p class="muted">留下資料後，專人會在 30 分鐘內以 LINE 或電話與您聯繫。夜間也有人值班。</p>
+    <h2>線上諮詢</h2><p class="muted">留下資料，專人會在 30 分鐘內與您聯繫，夜間也有人值班。</p>
     <form id="pForm" novalidate onsubmit="event.preventDefault();P.submit()" oninput="P.clearErr(event)" onchange="P.clearErr(event)">
-      <div class="form-grid">
+      <div class="choice"><label><input type="radio" name="intent" value="ask" checked onchange="P.intent()"><span>先了解方案</span></label><label><input type="radio" name="intent" value="book" onchange="P.intent()"><span>需要盡快安排接體</span></label></div>
+      <div class="form-grid two">
         <label class="fld"><span>您的稱呼 *</span><input name="cname" autocomplete="name" maxlength="20"></label>
         <label class="fld"><span>手機 *</span><input name="phone" type="tel" inputmode="numeric" autocomplete="tel" maxlength="13" placeholder="0912345678"></label>
-        <label class="fld"><span>LINE ID</span><input name="line" maxlength="30"></label>
         <label class="fld"><span>寶貝的名字 *</span><input name="pname" maxlength="20"></label>
         <label class="fld"><span>種類</span><select name="species">${['狗', '貓', '兔', '鼠', '鳥', '其他'].map(s => opt(s, s)).join('')}</select></label>
-        <label class="fld"><span>約略體重 (kg)</span><input name="weight" type="number" step="0.1" min="0" max="100" inputmode="decimal"></label>
-        <label class="fld"><span>轉介醫院</span><select name="hospital"><option value="">無</option>${S.hospitals.map(h => opt(h.id, h.name)).join('')}</select></label>
       </div>
-      <div class="row" style="margin-top:12px"><label><input type="radio" name="intent" value="ask" checked onchange="P.intent()"> 先了解方案</label><label><input type="radio" name="intent" value="book" onchange="P.intent()"> 需要盡快安排接體</label></div>
-      <label class="fld" style="margin-top:10px"><span id="addrLbl">接體地址（選填）</span><input name="address" autocomplete="street-address" maxlength="80" placeholder="住家或醫院地址"></label>
-      <label class="fld" style="margin-top:10px"><span>想詢問的事</span><textarea name="note" rows="3" maxlength="500"></textarea></label>
+      <label class="fld hidden" id="addrBox" style="margin-top:10px"><span>接體地址 *</span><input name="address" autocomplete="street-address" maxlength="80" placeholder="住家或醫院地址"></label>
+      <label class="fld" style="margin-top:10px"><span>LINE ID（填了之後，進度會用 LINE 通知您）</span><input name="line" maxlength="30"></label>
+      <details class="pmore" id="pMore"><summary>補充其他資料（選填）</summary>
+        <div class="form-grid two" style="margin-top:8px">
+          <label class="fld"><span>約略體重 (kg)</span><input name="weight" type="number" step="0.1" min="0" max="100" inputmode="decimal"></label>
+          <label class="fld"><span>轉介醫院</span><select name="hospital"><option value="">無</option>${S.hospitals.map(h => opt(h.id, h.name)).join('')}</select></label>
+        </div>
+        <label class="fld" style="margin-top:10px"><span>想詢問的事</span><textarea name="note" rows="3" maxlength="500"></textarea></label></details>
       <label class="consent"><input type="checkbox" name="consent"> 我同意提供以上資料，用於與我聯繫及安排服務。<a href="javascript:void(0)" onclick="event.preventDefault();P.privacy()">個資說明</a></label>
-      <div class="row end" style="margin-top:12px"><button class="btn pbtn">送出</button></div>
+      <div class="row end" style="margin-top:12px"><button class="btn pbtn lg">送出</button></div>
     </form><div id="pDone"></div></div>`);
 }
-P.intent = () => { const f = $('#pForm'); $('#addrLbl').textContent = f.intent.value === 'book' ? '接體地址 *' : '接體地址（選填）'; };
+P.intent = () => { $('#addrBox').classList.toggle('hidden', $('#pForm').intent.value !== 'book'); };
 P.privacy = () => openModal(`<h2>個人資料使用說明</h2>
   <p>您留下的稱呼、手機、LINE ID 與地址，只會用在：</p>
   <ul><li>回覆您的諮詢、安排接體與後續服務</li><li>透過 LINE 或電話通知服務進度</li><li>開立電子發票</li></ul>
@@ -82,7 +85,7 @@ P.submit = () => {
   f.querySelectorAll('.bad').forEach(e => { e.classList.remove('bad'); e.removeAttribute('aria-invalid'); });
   const ks = Object.keys(errs);
   if (ks.length) {
-    ks.forEach(k => { const el = f[k]; el.classList.add('bad'); el.setAttribute('aria-invalid', 'true'); el.closest('label').insertAdjacentHTML('beforeend', `<span class="ferr">${errs[k]}</span>`); });
+    ks.forEach(k => { const el = f[k]; el.closest('details')?.setAttribute('open', ''); el.classList.add('bad'); el.setAttribute('aria-invalid', 'true'); el.closest('label').insertAdjacentHTML('beforeend', `<span class="ferr">${errs[k]}</span>`); });
     f[ks[0]].focus(); return;
   }
   // 同一支電話、同一隻寶貝還在潛客名單（例如先在 LINE 問過）：補進原本那筆，不另外開一筆
@@ -107,7 +110,7 @@ P.submit = () => {
   }
   if (c.customer.line) notify(c, `已收到${c.pet.name}的諮詢，專人會在 30 分鐘內與您聯繫。之後可以在官網「案件進度查詢」用寶貝的名字和手機查看。`);
   portalLogin(c.id, false); save();
-  f.reset(); P.intent();
+  f.reset(); P.intent(); f.classList.add('hidden'); window.scrollTo(0, 0);
   $('#pDone').innerHTML = `<div class="okbox" style="margin-top:12px">已收到${esc(c.pet.name)}的資料。專人會在 30 分鐘內${c.customer.line ? '以 LINE 或電話' : '以電話'}與您聯繫${book ? '，安排接體' : ''}。
     <div style="margin-top:6px">之後可以到「案件進度查詢」，用寶貝的名字「${esc(c.pet.name)}」和手機查看進度；正式建檔後，也會${c.customer.line ? '在 LINE ' : ''}給您案件編號。</div>
     <div class="row end" style="margin-top:8px"><a class="btn pbtn sm" href="#/p/case/${c.id}">查看進度</a></div></div>`;
@@ -118,15 +121,14 @@ function pTrack() {
   return portalShell('track', `<div class="pcard" style="max-width:480px;margin:0 auto">
     <h2>案件進度查詢</h2>
     ${mine.length ? `<div class="sub" style="margin-bottom:12px"><h4>這台裝置記住的</h4>${mine.map(c => `<div class="row" style="padding:4px 0"><a class="btn pbtn ghost sm" href="#/p/case/${c.id}">${esc(c.pet.name)} 的旅程</a><span class="sp"></span><a href="javascript:void(0)" class="small" onclick="P.forget('${c.id}')">登出</a></div>`).join('')}</div>` : ''}
-    <p class="muted">請輸入 LINE 通知中的案件編號（還沒收到編號，填寶貝的名字也可以）與您的手機號碼。</p>
+    <p class="muted">填寶貝的名字或案件編號，加上您的手機。</p>
     <form onsubmit="event.preventDefault();P.track()">
-      <label class="fld"><span>案件編號或寶貝的名字</span><input id="tNo" placeholder="PA-20261202-001 或 球球" autocomplete="off"></label>
+      <label class="fld"><span>寶貝的名字或案件編號</span><input id="tNo" placeholder="球球" autocomplete="off"></label>
       <label class="fld" style="margin-top:8px"><span>手機號碼</span><input id="tPhone" type="tel" inputmode="numeric" placeholder="0912345678"></label>
       <label class="consent"><input type="checkbox" id="tKeep" checked> 在這台裝置記住我（公用電腦請取消勾選）</label>
       <div class="row end" style="margin-top:12px"><button class="btn pbtn">查詢</button></div>
     </form><div id="tErr"></div>
-    <p class="small muted" style="margin-top:12px">找不到案件編號？直接在 LINE 問我們就可以。</p>
-    <p class="small muted">（示範：可從後台案件頁的「飼主進度頁」直接開啟）</p></div>`);
+    <p class="small muted" style="margin-top:12px">查不到？直接在 LINE 問我們就可以。</p></div>`);
 }
 P.track = () => {
   const raw = $('#tNo').value.trim(), no = normCode(raw), ph = normPhone($('#tPhone').value);
@@ -271,16 +273,15 @@ function pMemorial(id) {
   const tools = m => !own ? '' : `<div class="row end" style="gap:6px;margin-top:4px">${m.pending
     ? `<button class="btn pbtn sm" onclick="P.memSet('${id}','${m.id}','ok')">同意公開</button><button class="btn pbtn ghost sm" onclick="P.memSet('${id}','${m.id}','hide')">不公開</button>`
     : m.hidden ? `<button class="btn pbtn ghost sm" onclick="P.memSet('${id}','${m.id}','show')">恢復顯示</button>`
-    : `<button class="btn pbtn ghost sm" onclick="P.memSet('${id}','${m.id}','hide')">隱藏</button>`}</div>`;
+    : `<button class="linkbtn" onclick="P.memSet('${id}','${m.id}','hide')">隱藏</button>`}</div>`;
   return portalShell('', `<div class="memorial">
     <img src="${memorialCover(c)}" alt="${esc(c.pet.name)}">
-    ${own ? `<div style="margin-top:8px"><button class="btn pbtn ghost sm" onclick="P.coverPick('${id}')">更換封面照片</button></div>` : ''}
     <h1 style="margin-top:14px">${esc(c.pet.name)}</h1>
     <div class="muted">${esc(c.pet.species)}${c.pet.breed ? '・' + esc(c.pet.breed) : ''}　${c.pet.birth ? esc(c.pet.birth) + ' – ' : ''}${esc(c.pet.passed || '')}</div>
     <p style="margin:16px auto;max-width:420px">謝謝你來到我們的生命裡，帶來那麼多溫暖。</p>
-    ${own ? `<div class="mem-tools"><b>${ico('eye')} 只有您看得到這個區塊</b>
-      <label class="consent"><input type="checkbox" ${mm.review ? 'checked' : ''} onchange="P.memReview('${id}',this.checked)"> 親友的新留言，要先經我同意才公開</label>
-      <div class="small muted">親友看到的頁面不會出現下方的管理按鈕，也看不到已隱藏或等您同意的留言。</div></div>` : ''}
+    ${own ? `<details class="mem-tools" ${det('mem')}><summary>${ico('settings')} 管理這個頁面<span class="muted small">只有您看得到</span></summary>
+      <div class="row" style="margin-top:10px"><button class="btn pbtn ghost sm" onclick="P.coverPick('${id}')">更換封面照片</button></div>
+      <label class="consent"><input type="checkbox" ${mm.review ? 'checked' : ''} onchange="P.memReview('${id}',this.checked)"> 親友的新留言，要先經我同意才公開</label></details>` : ''}
     <div style="max-width:520px;margin:20px auto" class="msgs">
       ${list.map(m => `<div class="m${m.hidden ? ' hid' : ''}"><b>${esc(m.name)}</b><span class="small muted">　${nice(m.at)}</span>${m.pending ? ' <span class="pill">等您同意</span>' : m.hidden ? ' <span class="pill">已隱藏</span>' : ''}<div>${esc(m.text)}</div>${tools(m)}</div>`).join('')}
       <form class="m" onsubmit="event.preventDefault();P.msg('${c.id}')"><div class="row"><input id="mName" placeholder="您的名字" style="width:120px" maxlength="20" required><input id="mText" placeholder="想對${esc(c.pet.name)}說的話" style="flex:1" maxlength="300" required><button class="btn pbtn">留言</button></div>
@@ -327,7 +328,7 @@ function render() {
   document.body.dataset.mode = portal ? 'portal' : 'admin';
   let html;
   if (portal) html = ({ home: pHome, consult: pConsult, track: pTrack, case: () => pCase(cc), memorial: () => pMemorial(cc) }[b] || pHome)();
-  else html = ({ dash: viewDash, board: () => viewBoard(b), new: viewNew, case: () => viewCase(b), calendar: viewCalendar, customers: viewCustomers, catalog: viewCatalog, reports: viewReports, settings: viewSettings, line: () => viewLine(b), roster: viewRoster }[a] || viewDash)();
+  else html = ({ dash: viewDash, board: () => viewBoard(b), new: viewNew, case: () => viewCase(b), calendar: viewCalendar, customers: viewCustomers, catalog: () => viewCatalog(b), reports: viewReports, settings: () => viewSettings(b), line: () => viewLine(b), roster: () => viewRoster(b) }[a] || viewDash)();
   $('#app').innerHTML = html;
   $('#actor').innerHTML = S.staff.filter(s => isActive(s) || s.id === S.actorId).map(s => opt(s.id, `${s.name}（${s.role}）`, S.actorId)).join('');
   updateBell();
@@ -343,7 +344,7 @@ window.addEventListener('hashchange', () => { closeModal(); render(); if (locati
 document.addEventListener('DOMContentLoaded', () => {
   $('.brand').insertAdjacentHTML('afterbegin', ico('paw'));
   load();
-  $('#actor').onchange = e => { S.actorId = e.target.value; save(); render(); toast('已切換操作者：' + actor().name); };
+  $('#actor').onchange = e => { S.actorId = e.target.value; UI.calMine = null; UI.rosterEdit = false; save(); render(); toast('已切換操作者：' + actor().name); };
   $('#resetBtn').onclick = () => { if (!confirm('清除目前所有資料並重新產生示範案件？')) return; localStorage.removeItem(LS_KEY); load(); location.hash = '#/dash'; render(); toast('已重置示範資料'); };
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
   autoScheduler(); save();
