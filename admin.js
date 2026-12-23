@@ -557,7 +557,7 @@ function panelS2(c) {
         <label class="fld"><span>時段</span><select id="puSlot" ${p.doneAt ? 'disabled' : ''}>${Object.entries(PICKUP_SLOTS).map(([k, v]) => opt(k, v.name, p.slot)).join('')}</select></label>
         <label class="fld" style="grid-column:span 2"><span>接體地點</span><input id="puAddr" value="${esc(p.address || c.customer.address)}" ${p.doneAt ? 'disabled' : ''}></label>
       </div>
-      ${p.doneAt ? '' : `<div class="row" style="margin-top:8px"><button class="btn" onclick="A.dispatch('${c.id}')">依班表自動派單</button><span class="muted small">或指定司機</span><select onchange="A.setDriver('${c.id}',this.value)">${staffOpts('司機', p.driverId, p.date)}</select></div>`}
+      ${p.doneAt ? '' : `<div class="row" style="margin-top:8px"><button class="btn" onclick="A.dispatch('${c.id}')">依班表自動派單</button><span class="muted small">或指定司機</span><select onchange="A.setDriver('${c.id}',this.value)">${staffOpts('司機', p.driverId, p.date)}</select></div><div id="puWhy"></div>`}
       ${p.driverId ? `<div class="okbox" style="margin-top:8px">${ico('truck')} ${p.date} ${PICKUP_SLOTS[p.slot].name}・司機 <b>${staffName(p.driverId)}</b>${mates.length ? `<br>併車路線（${mates.length + 1}/${ROUTE_CAP} 點）：${[c, ...mates].map(x => `${esc(x.pet.name)}（${esc(x.pickup.address)}）`).join(' → ')}` : '・單點接體'}</div>` : ''}
       ${p.driverId && !p.doneAt ? `<div class="row end"><button class="btn" onclick="A.pickupDone('${c.id}')">${ico('check')} 完成接體</button></div>` : ''}
       ${p.doneAt ? `<div class="small muted">已於 ${nice(p.doneAt)} 完成接體</div>` : ''}
@@ -571,10 +571,15 @@ function panelS2(c) {
     </div>
     ${stH(c, 'ph', 3, st3, '拍照上傳回傳飼主', c.photos.length ? `${c.photos.length} 張` : '')}<div class="small muted">在下方「照片影片」上傳安置照，勾選自動回傳即會以 LINE 通知飼主。</div></div>`;
 }
+/** 派不到人：在按鈕下面列出每個人的原因，不會一閃就消失 */
+function showWhy(sel, role, why, tip) {
+  const el = $(sel); if (!el) return toast(`這個時段沒有可派的${role}`, 'alert');
+  el.innerHTML = `<div class="warnbox small" role="alert" style="margin-top:8px"><b>這個時段沒有可派的${role}</b><ul style="margin:4px 0;padding-left:18px">${why.map(w => `<li>${esc(w)}</li>`).join('')}</ul>${tip}</div>`;
+}
 A.dispatch = id => {
   const c = getCase(id); const date = $('#puDate').value, slot = $('#puSlot').value, address = $('#puAddr').value.trim();
   const d = dispatchPickup(c, date, slot);
-  if (!d) { toast(PICKUP_SLOTS[slot].night ? `${date.slice(5)} 晚上沒有排待命司機（或已滿 ${ROUTE_CAP} 點），請到班表安排夜間待命` : '此時段沒有可派的司機（班表或併車已滿），請換時段'); return; }
+  if (!d) { const sl = PICKUP_SLOTS[slot]; return showWhy('#puWhy', '司機', noStaffWhy('司機', `${date}T${sl.start}`, `${date}T${sl.end}`, c.id, 'pickup'), sl.night ? '可以到班表安排夜間待命，或自己指定司機。' : '可以換時段，或自己指定司機。'); }
   const old = c.pickup?.driverId, oldOwner = c.owners.s2;
   c.pickup = { date, slot, address, driverId: d.id }; c.owners.s2 = d.id;
   if (old && old !== d.id) onUnassigned(c, old, ['pickup', 'owner:s2'], '接體', `${date} ${PICKUP_SLOTS[slot].name}`);
@@ -592,7 +597,7 @@ A.setDriver = (id, v) => {
   const warn = [];
   if (!worksAt(st, s, e)) warn.push(sl.night ? `${st.name} ${date} 晚上沒有排夜間待命` : `${st.name} ${date} 排「${SHIFTS[rosterCode(st, date)].name}」，${sl.name}不在班`);
   staffConflicts(v, s, e, c.id, 'pickup', true).forEach(x => warn.push(`${st.name} 同時段已有「${x.c.pet.name}」${EV_LABEL[x.kind]}`));
-  const route = S.cases.filter(x => x.id !== c.id && x.pickup?.date === date && x.pickup.slot === slot && x.pickup.driverId === v).length;
+  const route = S.cases.filter(x => x.id !== c.id && x.pickup?.date === date && x.pickup.slot === slot && x.pickup.driverId === v && !x.pickup.doneAt).length;
   if (route >= ROUTE_CAP) warn.push(`${st.name} 這趟已經 ${route} 點，達到併車上限 ${ROUTE_CAP}`);
   if (warn.length && !confirm(warn.join('\n') + '\n\n仍要指派嗎？')) return render();
   const old = c.pickup?.driverId, oldOwner = c.owners.s2;
@@ -693,7 +698,7 @@ A.lockCer = id => {
     const st = staff(sid);
     if (!worksAt(st, start, end)) errs.push(`${st.name} 這個時段不在班（${dowLabel(start)} ${shiftText(rosterCode(st, start.slice(0, 10)))}）`);
     staffConflicts(sid, start, end, c.id, 'ceremony').forEach(e => errs.push(`${st.name} 同時段已有「${e.c.pet.name}」${EV_LABEL[e.kind]}`));
-  } else { const st = autoStaff('禮儀師', start, end, c.id, 'ceremony'); if (st) sid = st.id; else errs.push('此時段沒有可派的禮儀師'); }
+  } else { const st = autoStaff('禮儀師', start, end, c.id, 'ceremony'); if (st) sid = st.id; else errs.push('此時段沒有可派的禮儀師', ...noStaffWhy('禮儀師', start, end, c.id, 'ceremony')); }
   if (errs.length) { $('#cerMsg').innerHTML = `<div class="errbox">${ico('x')} 撞期，無法鎖定：<br>${errs.map(esc).join('<br>')}</div>`; return; }
   const prev = { start: c.ceremony.start, staffIds: c.ceremony.staffIds || [], groomer: !c.groom?.doneAt && c.groom?.groomerId, groomAt: c.groom?.start, owner: c.owners.s3 };
   c.ceremony = Object.assign(c.ceremony, { start, hallId, staffIds: [sid] }); c.owners.s3 = sid;
@@ -768,7 +773,7 @@ A.lockAqua = id => {
   const end = fmtDT(addMin(parseDT(start), DUR.aqua)); const errs = [];
   resourceConflicts(mid, start, end, c.id, 'aqua').forEach(e => errs.push(`${resource(mid).name} 已排「${e.c.pet.name}」（${nice(e.start).slice(5)}–${hm(e.end)}）`));
   if (tid) { const st = staff(tid); if (!worksAt(st, start, end)) errs.push(`${st.name} 這個時段不在班（${dowLabel(start)} ${shiftText(rosterCode(st, start.slice(0, 10)))}）`); staffConflicts(tid, start, end, c.id, 'aqua').forEach(e => errs.push(`${st.name} 同時段已有「${e.c.pet.name}」${EV_LABEL[e.kind]}`)); }
-  else { const st = autoStaff('水化技師', start, end, c.id, 'aqua'); if (st) tid = st.id; else errs.push('此時段沒有可派的水化技師'); }
+  else { const st = autoStaff('水化技師', start, end, c.id, 'aqua'); if (st) tid = st.id; else errs.push('此時段沒有可派的水化技師', ...noStaffWhy('水化技師', start, end, c.id, 'aqua')); }
   if (errs.length) { $('#aqMsg').innerHTML = `<div class="errbox">${ico('x')} 撞期，無法鎖定：<br>${errs.map(esc).join('<br>')}</div>`; return; }
   const oldT = c.aqua?.techId, oldO = c.owners.s4;
   c.aqua = { machineId: mid, start, techId: tid }; c.owners.s4 = tid;
@@ -807,16 +812,18 @@ A.urnScan = id => {
 };
 A.proc = (id, k, v) => { const c = getCase(id); c.processing[k] = v; if (!v) { if (k === 'wash') c.processing.grind = c.processing.urn = false; if (k === 'grind') c.processing.urn = false; } addLog(c, `${v ? '完成' : '取消'}：${{ wash: '清洗排列', grind: '骨灰磨粉', urn: '入罐' }[k]}`); save(); render(); };
 
+/** 簽收前要先完成的事 */
+const signMissing = c => { const r = c.ret || {}; return [!r.method && '選擇返家方式', r.method === '司機送回' && !r.driverId && '派司機', r.method && !r.scanAt && '交付前掃碼', r.method === '宅配' && !r.shippedAt && '寄出並通知飼主'].filter(Boolean); };
 function panelS5(c) {
   const r = c.ret || {}, rp = c.reopens?.at(-1);
-  const signMiss = [!r.method && '選擇返家方式', r.method && !r.scanAt && '交付前掃碼', r.method === '宅配' && !r.shippedAt && '寄出並通知飼主'].filter(Boolean);
+  const signMiss = signMissing(c);
   return `${rp ? `<div class="warnbox">${ico('alert')} 本案曾於 ${nice(rp.closedAt || rp.at)} 結案，${esc(rp.by)} 在 ${nice(rp.at)} 重新開啟：${esc(rp.reason)}</div>` : ''}
     ${stH(c, 'so', 1, c.subOrders.every(o => o.status === '已交付') ? 'done' : 'now', '委外紀念品子單追蹤', c.subOrders.length ? '全部交付' : '沒有委外')}
       ${c.subOrders.length ? `<table><tr><th>品項</th><th>廠商</th><th>狀態</th><th></th></tr>${c.subOrders.map(o => { const i = SUB_FLOW.indexOf(o.status); return `<tr><td>${esc(o.name)}</td><td><input value="${esc(o.vendor)}" style="width:100px" onchange="A.subVendor('${c.id}','${o.id}',this.value)"></td><td><span class="badge ${o.status === '已交付' ? 'green' : 'amber'}">${o.status}</span>${o.orderedAt ? `<div class="small muted">下單 ${nice(o.orderedAt).slice(5, 10)}</div>` : ''}</td><td>${i < SUB_FLOW.length - 1 ? `<button class="btn sec sm" onclick="A.subNext('${c.id}','${o.id}')">→ ${SUB_FLOW[i + 1]}</button>` : ''}</td></tr>`; }).join('')}</table>` : '<div class="muted small">本案沒有委外紀念品</div>'}
     </div>
     ${stH(c, 'rm', 2, r.method && (r.method !== '司機送回' || r.driverId) ? 'done' : 'now', '返家安排', r.method ? r.method + (r.method === '司機送回' && r.start ? `・${nice(r.start).slice(5)}` : r.method === '自取' && r.pickAt ? `・${nice(r.pickAt).slice(5)}` : '') : '')}
       <div class="row">${RET_METHODS.map(m => `<label><input type="radio" name="ret" ${r.method === m ? 'checked' : ''} ${r.shippedAt ? 'disabled' : ''} onchange="A.retMethod('${c.id}','${m}')"> ${m}</label>`).join('')}</div>
-      ${r.method === '司機送回' ? `<div class="row" style="margin-top:8px"><input type="datetime-local" id="retStart" value="${r.start || ''}"><button class="btn sec" onclick="A.retDispatch('${c.id}')">依班表派司機</button></div>${r.driverId ? `<div class="okbox">${ico('home')} ${nice(r.start)} 由 ${staffName(r.driverId)} 送回 ${esc(c.customer.address)}</div>` : ''}` : ''}
+      ${r.method === '司機送回' ? `<div class="row" style="margin-top:8px"><input type="datetime-local" id="retStart" value="${r.start || ''}"><button class="btn sec" onclick="A.retDispatch('${c.id}')">依班表派司機</button><label class="nowrap"><span class="muted small">或指定司機</span> <select id="retDrv" aria-label="指定送回司機" onchange="A.retDriver('${c.id}',this.value)">${staffOpts('司機', r.driverId, r.start?.slice(0, 10))}</select></label></div><div id="retWhy"></div>${r.driverId ? `<div class="okbox">${ico('home')} ${nice(r.start)} 由 ${staffName(r.driverId)} 送回 ${esc(c.customer.address)}</div>` : ''}` : ''}
       ${r.method === '自取' ? `<div class="row" style="margin-top:8px"><span class="muted small">約定取件</span><input type="datetime-local" id="retPick" value="${r.pickAt || ''}"><button class="btn sec" onclick="A.retPickup('${c.id}')">${r.pickAt ? '改時間並通知飼主' : '通知飼主取件時間'}</button></div>${r.pickAt ? `<div class="okbox">${ico('home')} ${nice(r.pickAt)} 到店取件・${hasLine(c.customer) ? '已通知飼主' : '飼主沒有 LINE，請電話告知'}</div>` : ''}` : ''}
     </div>
     ${stH(c, 'rs', 3, r.scanAt && (r.method !== '宅配' || r.shippedAt) ? 'done' : r.method ? 'now' : 'later', '交付前掃碼核對骨灰罐', r.method === '宅配' && r.shippedAt ? `已寄出・${esc(r.tracking || '')}` : r.scanAt ? '核對無誤' : '')}
@@ -835,13 +842,26 @@ A.subVendor = (id, oid, v) => { const c = getCase(id); c.subOrders.find(x => x.i
 A.retMethod = (id, m) => { const c = getCase(id), old = c.ret?.driverId, at = c.ret?.start; if (c.ret?.shippedAt) return render(); c.ret = { method: m, scanAt: c.ret?.scanAt, scanBy: c.ret?.scanBy }; addLog(c, `返家方式：${m}`); if (old) onUnassigned(c, old, ['ret'], '返家送回', at); save(); render(); };
 A.retDispatch = id => {
   const c = getCase(id); const start = $('#retStart').value; if (!start) return toast('請選擇送回時間');
-  const st = autoStaff('司機', start, fmtDT(addMin(parseDT(start), DUR.ret)), c.id, 'ret');
-  if (!st) return toast('此時段沒有可派的司機');
+  const end = fmtDT(addMin(parseDT(start), DUR.ret)), st = autoStaff('司機', start, end, c.id, 'ret');
+  if (!st) return showWhy('#retWhy', '司機', noStaffWhy('司機', start, end, c.id, 'ret'), '可以換時間，或自己指定司機。');
+  retAssign(c, start, st, '依班表');
+};
+A.retDriver = (id, v) => {
+  const c = getCase(id), start = $('#retStart').value, back = () => { $('#retDrv').value = c.ret?.driverId || ''; };
+  if (!v) return back();
+  if (!start) { back(); return toast('請先選擇送回時間'); }
+  const st = staff(v), end = fmtDT(addMin(parseDT(start), DUR.ret)), warn = [];
+  if (!worksAt(st, start, end)) warn.push(`${st.name} ${nice(start)} 不在班（${shiftText(rosterCode(st, start.slice(0, 10)))}）`);
+  staffConflicts(v, start, end, c.id, 'ret').forEach(x => warn.push(`${st.name} 同時段已有「${x.c.pet.name}」${EV_LABEL[x.kind]}`));
+  if (warn.length && !confirm(warn.join('\n') + '\n\n仍要指派嗎？')) return back();
+  retAssign(c, start, st, `手動指派${warn.length ? `，已確認：${warn.join('；')}` : ''}`);
+};
+function retAssign(c, start, st, how) {
   const old = c.ret?.driverId;
-  c.ret = { ...c.ret, method: '司機送回', start, driverId: st.id }; addLog(c, `返家派車 ${nice(start)} → ${st.name}`);
+  c.ret = { ...c.ret, method: '司機送回', start, driverId: st.id }; addLog(c, `返家派車 ${nice(start)} → ${st.name}（${how}）`);
   if (old && old !== st.id) onUnassigned(c, old, ['ret'], '返家送回', start);
   notify(c, `將於 ${nice(start)} 由 ${st.name} 送${c.pet.name}回家。`); onReturnDispatched(c); save(); render();
-};
+}
 A.retScan = id => {
   const c = getCase(id), scan = $('#retScan').value;
   if (!verifyScan(c, scan)) { toast('條碼不符！這不是本案的骨灰罐', 'x'); addLog(c, `交付前掃碼失敗（輸入：${scan || '空白'}）`); onScanMismatch(c, '返家交付前', scan); save(); return; }
@@ -859,7 +879,7 @@ A.retPickup = id => {
   const again = !!c.ret.pickAt; c.ret.pickAt = at; addLog(c, `${again ? '改約' : '約定'}自取 ${nice(at)}`);
   notify(c, `${again ? '取件時間已改為' : `${c.pet.name}可以回家了，已為您保留`} ${nice(at)} 到店取件，請攜帶證件。需要改時間請直接回覆 LINE。`); save(); render();
 };
-A.sign = id => { const c = getCase(id); c.sign = { at: nowDT(), by: $('#signer').value.trim() || c.customer.name }; addLog(c, `飼主簽收（${c.sign.by}）`); save(); render(); };
+A.sign = id => { const c = getCase(id), miss = signMissing(c); if (miss.length) return toast('簽收前還缺：' + miss.join('、'), 'alert'); c.sign = { at: nowDT(), by: $('#signer').value.trim() || c.customer.name }; addLog(c, `飼主簽收（${c.sign.by}）`); save(); render(); };
 
 function panelClosed(c) {
   return `<div class="okbox">已於 ${nice(c.closedAt)} 結案</div>

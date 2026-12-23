@@ -334,28 +334,29 @@ function events() {
     if (c.status === 'cancelled') return;   // 取消的案件不再佔場地、機台與人力
     if (c.pickup?.date && c.pickup.slot) {
       const sl = PICKUP_SLOTS[c.pickup.slot];
-      ev.push({ kind: 'pickup', c, start: c.pickup.date + 'T' + sl.start, end: c.pickup.date + 'T' + sl.end, staff: [c.pickup.driverId].filter(Boolean) });
+      ev.push({ kind: 'pickup', c, start: c.pickup.date + 'T' + sl.start, end: c.pickup.date + 'T' + sl.end, staff: [c.pickup.driverId].filter(Boolean), done: !!c.pickup.doneAt });
     }
     if (c.ceremony?.type === '告別式' && c.ceremony.start)
-      ev.push({ kind: 'ceremony', c, start: c.ceremony.start, end: fmtDT(addMin(parseDT(c.ceremony.start), cerDur(c))), res: c.ceremony.hallId, staff: c.ceremony.staffIds || [] });
+      ev.push({ kind: 'ceremony', c, start: c.ceremony.start, end: fmtDT(addMin(parseDT(c.ceremony.start), cerDur(c))), res: c.ceremony.hallId, staff: c.ceremony.staffIds || [], done: !!c.ceremony.doneAt });
     if (c.groom?.start)
-      ev.push({ kind: 'groom', c, start: c.groom.start, end: fmtDT(addMin(parseDT(c.groom.start), DUR.groom)), staff: [c.groom.groomerId] });
+      ev.push({ kind: 'groom', c, start: c.groom.start, end: fmtDT(addMin(parseDT(c.groom.start), DUR.groom)), staff: [c.groom.groomerId], done: !!c.groom.doneAt });
     if (c.aqua?.start)
-      ev.push({ kind: 'aqua', c, start: c.aqua.start, end: fmtDT(addMin(parseDT(c.aqua.start), DUR.aqua)), res: c.aqua.machineId, staff: [c.aqua.techId].filter(Boolean) });
+      ev.push({ kind: 'aqua', c, start: c.aqua.start, end: fmtDT(addMin(parseDT(c.aqua.start), DUR.aqua)), res: c.aqua.machineId, staff: [c.aqua.techId].filter(Boolean), done: !!c.aqua.doneAt });
     if (c.ret?.method === '司機送回' && c.ret.start)
-      ev.push({ kind: 'ret', c, start: c.ret.start, end: fmtDT(addMin(parseDT(c.ret.start), DUR.ret)), staff: [c.ret.driverId].filter(Boolean) });
+      ev.push({ kind: 'ret', c, start: c.ret.start, end: fmtDT(addMin(parseDT(c.ret.start), DUR.ret)), staff: [c.ret.driverId].filter(Boolean), done: !!c.sign?.at });
   });
   return ev;
 }
 const EV_LABEL = { pickup: '接體', ceremony: '告別式', groom: '美容', aqua: '水化', ret: '返家' };
 
+/* 撞期只看還沒做完的工作：按了完成，人和機台就空出來（行事曆仍會顯示） */
 function resourceConflicts(resId, start, end, caseId, kind) {
   const s = parseDT(start), e = parseDT(end);
-  return events().filter(ev => ev.res === resId && !(ev.c.id === caseId && ev.kind === kind) && overlap(s, e, parseDT(ev.start), parseDT(ev.end)));
+  return events().filter(ev => !ev.done && ev.res === resId && !(ev.c.id === caseId && ev.kind === kind) && overlap(s, e, parseDT(ev.start), parseDT(ev.end)));
 }
 function staffConflicts(staffId, start, end, caseId, kind, ignorePickups) {
   const s = parseDT(start), e = parseDT(end);
-  return events().filter(ev => ev.staff.includes(staffId) && !(ev.c.id === caseId && ev.kind === kind) && !(ignorePickups && ev.kind === 'pickup') && overlap(s, e, parseDT(ev.start), parseDT(ev.end)));
+  return events().filter(ev => !ev.done && ev.staff.includes(staffId) && !(ev.c.id === caseId && ev.kind === kind) && !(ignorePickups && ev.kind === 'pickup') && overlap(s, e, parseDT(ev.start), parseDT(ev.end)));
 }
 /** 依班表自動派工：該職務、該時段在班、時段不衝突，取當日工作量最少者 */
 function autoStaff(role, start, end, caseId, kind) {
@@ -365,10 +366,24 @@ function autoStaff(role, start, end, caseId, kind) {
   cands.sort((a, b) => load(a.id) - load(b.id));
   return cands[0] || null;
 }
+/** 自動派工派不到時，說明每個人為什麼不行 */
+function noStaffWhy(role, start, end, caseId, kind) {
+  const date = start.slice(0, 10), all = S.staff.filter(s => s.role === role && isActive(s, date));
+  if (!all.length) return [`沒有在職的${role}，請先到「員工與設定」新增`];
+  return all.map(s => {
+    if (!worksAt(s, start, end)) {
+      const sh = SHIFTS[rosterCode(s, date)];
+      return `${s.name}：${start.slice(11, 16) >= '21:00' ? '當晚沒有排待命' : sh?.work ? `當天是${shiftText(rosterCode(s, date))}，這個時段不在班` : `當天${sh?.name || '沒有排班'}`}`;
+    }
+    const x = staffConflicts(s.id, start, end, caseId, kind, kind === 'pickup')[0];
+    if (x) return `${s.name}：${x.start.slice(11, 16)}–${x.end.slice(11, 16)} 有「${x.c.pet.name}」${EV_LABEL[x.kind]}`;
+    return kind === 'pickup' ? `${s.name}：這趟已滿 ${ROUTE_CAP} 點` : null;
+  }).filter(Boolean);
+}
 /** 接體派單：同日同時段已有路線且未滿的司機優先（併車），否則找有班的司機 */
 function dispatchPickup(c, date, slot) {
   const sl = PICKUP_SLOTS[slot];
-  const route = id => S.cases.filter(x => x.id !== c.id && x.pickup?.date === date && x.pickup.slot === slot && x.pickup.driverId === id);
+  const route = id => S.cases.filter(x => x.id !== c.id && x.pickup?.date === date && x.pickup.slot === slot && x.pickup.driverId === id && !x.pickup.doneAt);
   const cands = S.staff.filter(s => s.role === '司機' && worksAt(s, date + 'T' + sl.start, date + 'T' + sl.end) && route(s.id).length < ROUTE_CAP
     && !staffConflicts(s.id, date + 'T' + sl.start, date + 'T' + sl.end, c.id, 'pickup', true).length);
   cands.sort((a, b) => route(b.id).length - route(a.id).length);
