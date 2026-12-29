@@ -29,7 +29,7 @@ function ensureNotifyState() {
 const isSoon = (dt, h = 12) => dt && parseDT(dt) - new Date() < h * 36e5;
 
 const staffByRole = role => { const all = S.staff.filter(s => s.role === role && isActive(s)), on = all.filter(s => worksOn(s, today())); return on.length ? on : all; };
-const managers = () => S.staff.filter(s => s.role === '店長' && isActive(s));
+const managers = () => S.staff.filter(s => isAdmin(s) && isActive(s));
 /** 還等著員工按「收到」（案件取消後，相關任務會關閉） */
 const pendingAck = m => m.needAck && !m.ackAt && !m.voidAt;
 
@@ -66,7 +66,7 @@ function onUnassigned(c, sid, jobs, what, when, quiet = false) {
 const nextTodo = c => checklist(c).find(x => !x.ok)?.t;
 function onStageEnter(c) {
   const o = c.owners[c.status];
-  if (c.status === 'closed') { notifyMany(managers().map(m => m.id), { kind: 'info', title: `${c.pet.name} 已結案`, body: `收款 ${money(paid(c))}${c.share ? `，醫院分潤 ${money(c.share.amount)}` : ''}`, caseId: c.id }); return; }
+  if (c.status === 'closed') { notifyMany(managers().map(m => m.id), { kind: 'info', title: `${c.pet.name} 已結案`, body: `收款 ${money(paid(c))}${c.share?.amount ? `，特約商分潤 ${money(c.share.amount)}` : ''}`, caseId: c.id }); return; }
   staffNotify(o, { kind: 'task', title: `${c.pet.name} 進入「${stage(c.status).name}」`, body: `你是這個階段的負責人。\n下一步：${nextTodo(c) || '—'}\n案件 ${c.no}`, caseId: c.id, job: 'owner:' + c.status });
 }
 function onCaseCancelled(c, im, reason) {
@@ -89,7 +89,9 @@ function onCeremonyLocked(c) {
   notifyMany(cer.staffIds, { urgent: isSoon(cer.start), kind: 'task', title: `告別式派工：${nice(cer.start)}`, body: `${c.pet.name}・${resource(cer.hallId)?.name}\n備品：${cerItems(c).map(([, l]) => l).join('、')}\n飼主 ${c.customer.name} ${c.customer.phone}`, caseId: c.id, job: 'ceremony' });
   if (c.groom && !c.groom.doneAt) staffNotify(c.groom.groomerId, { urgent: isSoon(c.groom.start), kind: 'task', title: `美容派工：${nice(c.groom.start)}`, body: `${c.pet.name}（${c.pet.species} ${c.pet.weight}kg）\n告別式在 ${nice(cer.start)}`, caseId: c.id, actions: ['open', 'groomDone', 'ack'], job: 'groom' });
 }
-function onAquaLocked(c) { staffNotify(c.aqua.techId, { urgent: isSoon(c.aqua.start), kind: 'task', title: `水化派工：${nice(c.aqua.start)}`, body: `${c.pet.name}・${resource(c.aqua.machineId)?.name}\n開始前須在現場掃碼核對（LINE 上不能代按開始）`, caseId: c.id, job: 'aqua' }); }
+function onAquaLocked(c) {
+  if (!c.aqua.techId) return notifyMany(managers().map(m => m.id), { kind: 'info', title: `水化還沒指派技師：${c.pet.name}`, body: `${nice(c.aqua.start)}・${resource(c.aqua.machineId)?.name}\n機台已鎖定，請指派技師或安排值班人員`, caseId: c.id, needAck: false });
+  staffNotify(c.aqua.techId, { urgent: isSoon(c.aqua.start), kind: 'task', title: `水化派工：${nice(c.aqua.start)}`, body: `${c.pet.name}・${resource(c.aqua.machineId)?.name}\n開始前須在現場掃碼核對（LINE 上不能代按開始）`, caseId: c.id, job: 'aqua' }); }
 function onReturnDispatched(c) { staffNotify(c.ret.driverId, { urgent: isSoon(c.ret.start), kind: 'task', title: `返家派車：${nice(c.ret.start)}`, body: `送 ${c.pet.name} 回家\n${c.customer.address}\n飼主 ${c.customer.name} ${c.customer.phone}`, caseId: c.id, job: 'ret' }); }
 function onScanMismatch(c, where, input) {
   notifyMany(managers().map(m => m.id), { kind: 'alert', title: `掃碼不符：${c.pet.name}（${where}）`, body: `操作者 ${actor().name} 輸入「${input || '空白'}」，系統已擋下作業。請確認是否拿錯遺體袋。`, caseId: c.id, needAck: true });
@@ -230,7 +232,7 @@ function ownerBoneOk(c, where) {
   if (!boneWaiting(c)) return false;
   c.bone.confirmedAt = nowDT();
   if (c.bone.question && !c.bone.question.resolvedAt) { c.bone.question.resolvedAt = nowDT(); c.bone.question.by = '飼主確認'; }
-  addLog(c, `飼主於${where}線上確認骨骼`, '飼主'); onOwnerAction(c, `飼主已在${where}確認骨骼，可以進行磨粉入罐。`);
+  addLog(c, `飼主於${where}線上確認骨骼`, '飼主'); onOwnerAction(c, `飼主已在${where}確認骨骼。請與飼主確認骨灰處理方式，再掃碼入罐。`);
   return true;
 }
 function ownerBoneAsk(c, t) {
@@ -250,8 +252,8 @@ function staffQuery(sid, text) {
   const at = nowDT();
   S.staffMsgs.push({ id: uid(), to: sid, at, kind: 'me', title: q, body: '', actions: [], via: 'in', readAt: at });
   let title, body;
-  if (q.includes('明')) { const d = dayOffset(1); title = `明日行程 ${d.slice(5)} ${dowLabel(d)}`; body = `班別：${shiftText(rosterCode(staff(sid), d))}\n` + (worksOn(staff(sid), d) ? scheduleText(sid, d) : '明天休假，好好休息'); }
-  else if (q.includes('今')) { const d = today(); title = `今日行程 ${d.slice(5)} ${dowLabel(d)}`; body = `班別：${shiftText(rosterCode(staff(sid), d))}\n` + scheduleText(sid, d); }
+  if (q.includes('明')) { const d = dayOffset(1); title = `明日行程 ${d.slice(5)} ${dowLabel(d)}`; body = `班別：${shiftText(rosterCode(staff(sid), d), staff(sid).role, d)}\n` + (worksOn(staff(sid), d) ? scheduleText(sid, d) : '明天休假，好好休息'); }
+  else if (q.includes('今')) { const d = today(); title = `今日行程 ${d.slice(5)} ${dowLabel(d)}`; body = `班別：${shiftText(rosterCode(staff(sid), d), staff(sid).role, d)}\n` + scheduleText(sid, d); }
   else if (q.includes('待辦') || q.includes('任務')) {
     const pend = S.staffMsgs.filter(m => m.to === sid && pendingAck(m));
     const mine = S.cases.filter(c => !isDone(c) && c.owners[c.status] === sid).map(c => `・${c.pet.name}（${stage(c.status).name}）下一步：${nextTodo(c) || '—'}`);

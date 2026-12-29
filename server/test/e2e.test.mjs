@@ -118,6 +118,18 @@ test('權限在後端也會擋：司機不能改價格、班表、收款、刪�
   assert.equal((await drvC('/api/sync', { rev: s.rev, changes: [{ k: '~evil', base: 0, v: '1' }] })).http, 403);
   assert.equal((await drvC('/api/line')).staff, undefined);
 });
+test('權限表由店長勾選，後端立刻照新的擋；退回階段、管理職、撥款都要權限', async () => {
+  const put = async (cl, k, f) => { const s = await cl('/api/state'), x = s.docs.find(d => d[0] === k); return cl('/api/sync', { rev: s.rev, changes: [{ k, base: x[2], v: JSON.stringify(f(JSON.parse(x[1]))) }] }); };
+  const st = await bossC('/api/state'), s4 = doc(st, d => d.k.startsWith('cases/') && d.v.pet.name === '小米').k, cl = doc(st, d => d.k.startsWith('cases/') && d.v.status === 'closed' && d.v.share).k;
+  const back = v => ({ ...v, status: 's3' }), fwd = v => ({ ...v, status: 's4' }), pay = v => ({ ...v, share: { ...v.share, paidAt: '2026-12-29T10:00', paidById: 'x' } });
+  assert.equal((await put(drvC, s4, back)).http, 403); assert.equal((await put(drvC, s4, v => ({ ...v, planId: 'p1' }))).http, 403); assert.equal((await put(drvC, cl, pay)).http, 403);
+  assert.equal((await put(drvC, '~perms', v => ({ ...v, back: ['店長', '司機'] }))).http, 403); assert.equal((await put(bossC, '~perms', v => ({ ...v, back: [] }))).http, 403);
+  assert.equal((await put(bossC, '~perms', v => ({ ...v, back: ['店長', '司機'], staff: ['店長', '司機'] }))).http, 200);
+  assert.equal((await put(drvC, s4, back)).http, 200); assert.equal((await put(drvC, s4, fwd)).http, 200);
+  assert.equal((await put(drvC, '~staff', l => l.map(s => s.id === 'u2' ? { ...s, role: '店長' } : s))).http, 403); assert.equal((await put(drvC, '~staff', l => l.map(s => s.role === '店長' ? { ...s, role: '客服' } : s))).http, 403); assert.equal((await drvC('/api/code', { kind: 'staff', id: 'u9' })).http, 403);
+  assert.equal((await put(bossC, '~perms', () => ({}))).http, 200); assert.equal((await put(drvC, s4, back)).http, 403); assert.equal((await put(bossC, cl, pay)).http, 200);
+  assert.equal((await put(drvC, '~shifts', v => v)).http, 403); assert.equal((await put(bossC, '~shifts', v => v)).http, 200);
+});
 test('飼主：綁定、查進度、收骨骼照片並確認；照片網址要有簽章', async () => {
   const st = await bossC('/api/state'), d = doc(st, d => d.k.startsWith('cases/') && d.v.pet.name === '布丁'), c = d.v, own = 'U' + '1'.repeat(32), other = 'U' + '2'.repeat(32);
   const code = (await drvC('/api/code', { kind: 'owner', id: c.id })).code; assert.match(txt(await ask('owner', own, '綁定 ' + code)), /連結完成/); assert.match(txt(await ask('owner', own, '進度')), /布丁/); assert.match(txt(await ask('owner', other, '進度')), /還沒連結/);

@@ -605,3 +605,10 @@ body.live .modes{display:none}
 .arow .dot.red{background:var(--red)}
 .arow .dot.amber{background:var(--amber)}
 .amber-t{color:var(--amber);margin-bottom:6px}
+/* 自訂班別、班別設定、權限勾選、特約商篩選 */
+.sh-x{background:#dcefed;color:#1f6b66}
+.shrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 0}.shrow>span:first-child{width:64px;color:var(--muted);font-size:13px}.shoff{opacity:.6}
+.permchips{display:flex;flex-wrap:wrap;gap:6px}.permchips label{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;font-size:13px;white-space:nowrap;cursor:pointer}.permchips label.on{background:var(--primary-soft,#efedfb);border-color:transparent}
+table.permt td{vertical-align:top;padding-top:10px;padding-bottom:10px}table.permt td:first-child{min-width:150px}
+.shfilter{align-items:flex-end;gap:10px;margin-bottom:12px}.shfilter .fld{flex:1 1 130px;max-width:220px}
+.planpick{padding:8px 0;border-bottom:1px dashed var(--line);cursor:pointer}

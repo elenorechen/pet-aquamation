@@ -13,7 +13,13 @@ const sha = s => createHash('sha256').update(s).digest('hex');
 const same = (a, b) => { const x = Buffer.from(sha(a)), y = Buffer.from(sha(b)); return timingSafeEqual(x, y); };
 const MIN = 60000, DAY = 864e5;
 const STAFF_KEYS = /^(cases|staffMsgs)\/[\w-]{1,40}$|^sent\/.{1,200}$|^~counters$/s;                 // 每位員工都能改
-const BOSS_KEYS = /^(leaveReqs|punches|punchLog)\/[\w-]{1,40}$|^(roster|oncall|oncallPending)\/.{1,60}$|^~(staff|plans|addons|hospitals|resources|minCover|oncallRoles|freezerSlots|escalateMin|rostered)$/s;   // 只有店長
+// 管理資料 → 需要的權限（任一個符合即可）；權限表本身只有店長和管理員能改
+const BOSS_KEYS = [
+  [/^(leaveReqs|punches|punchLog)\/[\w-]{1,40}$|^~(minCover|oncallRoles|rostered|shifts)$/s, ['roster']],
+  [/^(roster|oncall|oncallPending)\/.{1,60}$/s, ['roster', 'staff']],   // 新增員工、離職時也會動到班表
+  [/^~(plans|addons)$/, ['price']],
+  [/^~(staff|hospitals|resources|freezerSlots|escalateMin)$/, ['staff']],
+];
 
 export class Ops extends DurableObject {
   constructor(ctx, env) {
@@ -42,6 +48,7 @@ export class Ops extends DurableObject {
     this.E = createEngine();
     this.rev = +(this.meta('rev') || 0);
     this.reload();
+    if (this.docs.size) { this.E.ensureRosterState(); this.E.ensureCaseState(); this.commit(true); }   // 更新程式後，舊資料補上新欄位
     if (!this.docs.size) {
       const E = this.E; E.seed();
       if (this.env.SEED !== 'demo') {   // 正式使用：只留一位店長、預設方案與設備，沒有任何案件
@@ -253,8 +260,18 @@ export class Ops extends DurableObject {
   }
   /** 後端再檢查一次權限，不只靠畫面把按鈕藏起來 */
   deny(me, k, nv) {
-    const E = this.E, may = p => E.PERMS[p].roles.includes(me.role), no = p => `「${E.PERMS[p].name}」只有${E.PERMS[p].roles.join('、')}可以操作`;
-    if (BOSS_KEYS.test(k)) return me.role === '店長' ? null : '這項設定只有店長可以修改';
+    const E = this.E, may = p => E.mayRole(me.role, p), no = p => `「${E.PERMS[p].name}」只有${E.permRoles(p).join('、')}可以操作`;
+    if (k === '~perms') return !E.isAdmin(me) ? '只有店長和管理員可以調整權限' : nv && typeof nv === 'object' && Object.entries(nv).every(([p, l]) => E.PERMS[p] && Array.isArray(l) && l.includes('店長')) ? null : '權限設定的格式不對';
+    const need = BOSS_KEYS.find(([re]) => re.test(k))?.[1];
+    if (need) {
+      if (!need.some(may)) return no(need[0]);
+      if (k === '~staff') {
+        if (!Array.isArray(nv) || !nv.some(s => s.role === '店長' && !s.leftAt)) return '至少要保留一位店長';
+        const adm = l => JSON.stringify(l.filter(s => E.ADMIN_ROLES.includes(s.role)));   // 沒有管理職的人不能新增、修改或停用管理職
+        if (!E.isAdmin(me) && adm(nv) !== adm(E.S.staff)) return '只有店長和管理員可以調整管理職';
+      }
+      return nv === null && k[0] === '~' ? '不能刪除這項資料' : null;
+    }
     if (!STAFF_KEYS.test(k)) return '不能修改這項資料';
     if (!k.startsWith('cases/')) return nv === null && !k.startsWith('sent/') ? '不能刪除這項資料' : null;
     const old = this.docs.has(k) ? JSON.parse(this.docs.get(k).v) : null;
@@ -262,7 +279,12 @@ export class Ops extends DurableObject {
     const o = old || { payments: [], invoices: [] }, j = JSON.stringify;
     if (j(nv.cancel ?? null) !== j(o.cancel ?? null) || nv.payments.filter(p => p.refund).length !== o.payments.filter(p => p.refund).length) { if (!may('refund')) return no('refund'); }
     else if ((j(nv.payments) !== j(o.payments) || j(nv.invoices) !== j(o.invoices)) && !may('pay')) return no('pay');
-    if (o.status === 'closed' && nv.status !== 'closed' && !may('reopen')) return no('reopen');
+    if (o.status === 'closed' && nv.status !== 'closed') return may('reopen') ? null : no('reopen');
+    const paidOf = c => j([c.share?.paidAt, c.share?.paidById, c.sharePaid?.paidAt]);
+    if (o.status === 'closed' && paidOf(o) !== paidOf(nv) && !may('payout')) return no('payout');
+    // 退回階段、把已完成的步驟改回未完成、儀式階段以外變更方案
+    const at = E.stageIdx(o.status), done = c => [c.pickup?.doneAt, c.freezer?.inAt, c.groom?.doneAt, c.ceremony?.doneAt, c.aqua?.startedAt, c.aqua?.doneAt, c.bone?.confirmedAt, c.sign?.at], was = done(o), now = nv.status === 'cancelled' ? was : done(nv);
+    if (at > 0 && nv.status !== 'cancelled' && (E.stageIdx(nv.status) < at || was.some((x, i) => x && !now[i]) || (nv.planId !== o.planId && ['s2', 's4', 's5'].includes(o.status))) && !may('back')) return no('back');
     return null;
   }
 
@@ -270,14 +292,16 @@ export class Ops extends DurableObject {
   async makeCode(sess, kind, id) {
     const me = this.auth(sess); if (!me) return { status: 401 };
     let ref, exp;
-    if (kind === 'staff') { if (me.role !== '店長') return { status: 403, why: '只有店長可以產生員工的連結碼' }; if (!this.E.isActive(this.E.staff(id))) return { status: 400 }; ref = id; exp = DAY; }
+    if (kind === 'staff') { const no = this.staffLinkNo(me, id, '產生員工的連結碼'); if (no) return no; if (!this.E.isActive(this.E.staff(id))) return { status: 400 }; ref = id; exp = DAY; }
     else { const c = this.E.getCase(id); ref = c && this.E.normPhone(c.customer.phone); if (!ref || ref.length < 8) return { status: 400, why: '請先填好飼主電話' }; kind = 'owner'; exp = 7 * DAY; }
     this.sql.exec('DELETE FROM codes WHERE kind=? AND ref=?', kind, ref);
     const code = code6(); this.sql.exec('INSERT INTO codes(code,kind,ref,exp) VALUES(?,?,?,?)', code, kind, ref, Date.now() + exp);
     const bid = (await this.account(kind)).basicId;
     return { code, days: exp / DAY, add: bid ? `https://line.me/R/ti/p/${encodeURIComponent(bid)}` : null, basicId: bid };
   }
-  unlink(sess, kind, ref) { const me = this.auth(sess); if (me?.role !== '店長') return { status: 403, why: '只有店長可以解除連結' }; this.sql.exec('DELETE FROM links WHERE kind=? AND ref=?', kind, ref); if (kind === 'staff') this.endSessions(ref); this.refreshLinks(); return { links: this.linksOut() }; }
+  /** 員工的 LINE 連結等於登入權：要有員工管理權限；管理職的連結只有管理職能動，避免借別人的身分登入 */
+  staffLinkNo(me, id, what) { const E = this.E; return me && E.mayRole(me.role, 'staff') && (E.isAdmin(me) || !E.isAdmin(E.staff(id))) ? null : { status: 403, why: `你的職務不能${what}` }; }
+  unlink(sess, kind, ref) { const me = this.auth(sess), no = this.staffLinkNo(me, ref, '解除連結'); if (no) return no; this.sql.exec('DELETE FROM links WHERE kind=? AND ref=?', kind, ref); if (kind === 'staff') this.endSessions(ref); this.refreshLinks(); return { links: this.linksOut() }; }
   async account(acct) {
     const tk = this.env[acct === 'staff' ? 'STAFF_ACCESS_TOKEN' : 'OWNER_ACCESS_TOKEN']; if (!tk) return { set: false };
     const hit = (this.acc ??= {})[acct]; if (hit && hit.at > Date.now() - 5 * MIN) return hit;
@@ -286,7 +310,7 @@ export class Ops extends DurableObject {
     return this.acc[acct] = { set: true, ok: !!info, at: Date.now(), name: info?.displayName, basicId: info?.basicId, quota: q?.type === 'limited' ? q.value : null, used: u?.totalUsage ?? null };
   }
   async lineStatus(sess) {
-    const me = this.auth(sess); if (!me) return { status: 401 }; if (me.role !== '店長') return {};
+    const me = this.auth(sess); if (!me) return { status: 401 }; if (!this.E.isAdmin(me)) return {};
     const fails = this.all("SELECT acct,err,count(*) n FROM outbox WHERE status='fail' AND at>? GROUP BY acct,err", Date.now() - 7 * DAY);
     const [staff, owner] = await Promise.all([this.account('staff'), this.account('owner')]);
     return { staff, owner, fails, wait: this.one("SELECT count(*) n FROM outbox WHERE status='wait'").n };

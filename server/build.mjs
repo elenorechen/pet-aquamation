@@ -9,7 +9,7 @@ const read = f => readFileSync(join(root, f), 'utf8');
 const put = (f, s) => { let old; try { old = readFileSync(f, 'utf8'); } catch { /* 新檔 */ } if (old !== s) writeFileSync(f, s); };   // 內容沒變就不寫，避免 dev 一直重建
 
 const EXPORTS = ['seed', 'ensureNotifyState', 'ensureRosterState', 'ensureCaseState', 'seedStaffMsgs', 'ensureRosterMonths', 'runJob', 'JOBS', 'splitState', 'joinState',
-  'PERMS', 'QUICK', 'SHIFTS', 'STORE', 'getCase', 'staff', 'staffName', 'isActive', 'normPhone', 'stage', 'stageIdx', 'isDone', 'resource', 'nice', 'today', 'nowDT', 'dayOffset', 'dowLabel', 'slotForOwner', 'addLog',
+  'PERMS', 'permRoles', 'mayRole', 'isAdmin', 'ADMIN_ROLES', 'QUICK', 'shiftText', 'shiftDef', 'setShiftTime', 'addShift', 'attendanceOf', 'autoRoster', 'worksAt', 'suggestMachine', 'pickTech', 'techNotes', 'stepBack', 'undoStep', 'checklist', 'advance', 'reopenCase', 'switchPlan', 'setSharePaid', 'setFee', 'activePlans', 'STORE', 'getCase', 'staff', 'staffName', 'isActive', 'normPhone', 'stage', 'stageIdx', 'isDone', 'resource', 'nice', 'today', 'nowDT', 'dayOffset', 'dowLabel', 'slotForOwner', 'addLog',
   'staffQuery', 'staffPunch', 'staffCallout', 'openCallout', 'isOncall', 'requestLeave', 'ackMsg', 'quickMsg', 'pendingAck', 'boneWaiting', 'ownerBoneOk', 'ownerBoneAsk', 'autoStaff', 'staffConflicts', 'resourceConflicts', 'noStaffWhy', 'dispatchPickup'];
 put(join(here, 'src/engine.gen.js'), `// 由 build.mjs 產生，不要直接修改
 import { taipeiDate, fakeDocument, FakePath2D as Path2D } from './shim.js';

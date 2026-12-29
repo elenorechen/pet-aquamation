@@ -29,7 +29,7 @@ function pHome() {
     <h2>服務流程</h2>
     <div class="flow" style="margin-bottom:24px">${flow.map(s => `<div style="--c:${s.c}">${s.owner}</div>`).join('')}</div>
     <h2>服務方案</h2>
-    <div class="grid g3">${S.plans.map(p => `<div class="plan-card"><h3>${esc(p.name)}</h3><div class="price">${money(p.base)} 起</div><div class="small muted">${p.baseKg} kg 以內；超過每公斤 +${p.perKg}</div><p>${esc(p.desc)}</p></div>`).join('')}</div>
+    <div class="grid g3">${activePlans().map(p => `<div class="plan-card"><h3>${esc(p.name)}</h3><div class="price">${money(p.base)} 起</div><div class="small muted">${p.baseKg} kg 以內；超過每公斤 +${p.perKg}</div><p>${esc(p.desc)}</p></div>`).join('')}</div>
     <p class="small muted" style="margin-top:10px">冰存 ${FREE_FREEZER_DAYS} 日內免費，讓家人有時間好好道別。</p>`);
 }
 
@@ -49,7 +49,7 @@ function pConsult() {
       <details class="pmore" id="pMore"><summary>補充其他資料（選填）</summary>
         <div class="form-grid two" style="margin-top:8px">
           <label class="fld"><span>約略體重 (kg)</span><input name="weight" type="number" step="0.1" min="0" max="100" inputmode="decimal"></label>
-          <label class="fld"><span>轉介醫院</span><select name="hospital"><option value="">無</option>${S.hospitals.map(h => opt(h.id, h.name)).join('')}</select></label>
+          <label class="fld"><span>介紹您來的合作店家</span><select name="hospital"><option value="">無</option>${S.hospitals.map(h => opt(h.id, h.name)).join('')}</select></label>
         </div>
         <label class="fld" style="margin-top:10px"><span>想詢問的事</span><textarea name="note" rows="3" maxlength="500"></textarea></label></details>
       <label class="consent"><input type="checkbox" name="consent"> 我同意提供以上資料，用於與我聯繫及安排服務。<a href="javascript:void(0)" onclick="event.preventDefault();P.privacy()">個資說明</a></label>
@@ -60,7 +60,7 @@ P.intent = () => { $('#addrBox').classList.toggle('hidden', $('#pForm').intent.v
 P.privacy = () => openModal(`<h2>個人資料使用說明</h2>
   <p>您留下的稱呼、手機、LINE ID 與地址，只會用在：</p>
   <ul><li>回覆您的諮詢、安排接體與後續服務</li><li>透過 LINE 或電話通知服務進度</li><li>開立電子發票</li></ul>
-  <p>資料只有負責您案件的同仁看得到，不會提供給其他單位或用於廣告。若是醫院轉介，醫院只會知道服務是否完成。</p>
+  <p>資料只有負責您案件的同仁看得到，不會提供給其他單位或用於廣告。若是由合作店家轉介，店家只會知道服務是否完成。</p>
   <p>您隨時可以在 LINE 或來電要求查看、更正或刪除資料。</p>
   <div class="row end"><button class="btn pbtn" onclick="closeModal()">我知道了</button></div>`);
 P.clearErr = e => {
@@ -157,7 +157,7 @@ function pCase(id) {
       <div class="now-line"><span class="muted">現在</span>${ownerStage(c.status)}${pStatusLine(c)}</div>
       ${c.status === 'cancelled' ? '' : `<div class="p-steps">${steps.map(s => { const i = stageIdx(s.key); return `<div class="${i < si ? 'done' : i === si ? 'cur' : ''}">${s.ownerShort}</div>`; }).join('')}</div>`}
     </div>
-    ${bonePending ? `<div class="pcard ask"><div class="ask-k">需要您確認</div><h3>${ico('bone')} 請確認${esc(c.pet.name)}的骨骼</h3><p class="muted">我們已細心清理並排列骨骼，請查看照片。確認無誤後，我們將進行磨粉入罐。有任何想再確認的地方，請按「我有疑問」，專人會與您聯繫說明。</p>
+    ${bonePending ? `<div class="pcard ask"><div class="ask-k">需要您確認</div><h3>${ico('bone')} 請確認${esc(c.pet.name)}的骨骼</h3><p class="muted">我們已細心清理並排列骨骼，請查看照片。確認後，我們會依您的意思處理骨灰（磨成粉、保留部分完整骨骼，或全部完整保留），再裝入骨灰罐。有任何想再確認的地方，請按「我有疑問」，專人會與您聯繫說明。</p>
       ${bp.length ? `<div class="photos" style="margin-bottom:10px">${bp.map(fig).join('')}</div>` : '<div class="muted small" style="margin-bottom:10px">照片整理中，完成後會出現在這裡。</div>'}
       ${q && !q.resolvedAt ? `<div class="infobox">已收到您的疑問（${nice(q.at)}）：「${esc(q.text)}」。專人會盡快與您聯繫，說明清楚後再按確認就可以。</div>` : ''}
       <div class="row end"><button class="btn pbtn ghost" onclick="P.boneAsk('${c.id}')">我有疑問</button><button class="btn pbtn" ${bp.length ? '' : 'disabled'} onclick="P.boneOk('${c.id}')">確認無誤</button></div></div>` : ''}
@@ -324,7 +324,7 @@ function render() {
   document.body.dataset.mode = portal ? 'portal' : 'admin';
   let html;
   if (portal) html = ({ home: pHome, consult: pConsult, track: pTrack, case: () => pCase(cc), memorial: () => pMemorial(cc) }[b] || pHome)();
-  else html = ({ dash: viewDash, board: () => viewBoard(b), new: viewNew, case: () => viewCase(b), calendar: viewCalendar, customers: viewCustomers, catalog: () => viewCatalog(b), reports: viewReports, settings: () => viewSettings(b), line: () => viewLine(b), roster: () => viewRoster(b) }[a] || viewDash)();
+  else html = ({ dash: viewDash, board: () => viewBoard(b), new: viewNew, case: () => viewCase(b), calendar: viewCalendar, customers: viewCustomers, catalog: () => viewCatalog(b), reports: () => viewReports(b), settings: () => viewSettings(b), line: () => viewLine(b), roster: () => viewRoster(b) }[a] || viewDash)();
   $('#app').innerHTML = html;
   if (!LIVE) $('#actor').innerHTML = S.staff.filter(s => isActive(s) || s.id === S.actorId).map(s => opt(s.id, `${s.name}（${s.role}）`, S.actorId)).join('');
   updateBell();

@@ -99,7 +99,7 @@ function shopBlock(c, a) {
 }
 /** 骨骼確認要給飼主看的照片：水化完成之後拍的 */
 const bonePhotos = c => c.aqua?.doneAt ? c.photos.filter(p => p.at >= c.aqua.doneAt) : [];
-const SOURCES = ['LINE', 'AI客服', '電話', '官網', '醫院轉介'];
+const SOURCES = ['LINE', 'AI客服', '電話', '官網', '特約商轉介'];
 const RET_METHODS = ['司機送回', '自取', '宅配'];
 const PAY_METHODS = ['現金', '刷卡', '轉帳', 'LINE Pay'];
 
@@ -135,17 +135,27 @@ const hospital = id => S.hospitals.find(h => h.id === id);
 const resource = id => S.resources.find(r => r.id === id);
 const actor = () => staff(S.actorId) || S.staff[0];
 /* ---------- 權限：依登入者的職務 ---------- */
+const ROLES = ['客服', '司機', '美容師', '禮儀師', '水化技師', '精工', '店長', '管理員'];
+/** 管理職：可以代替任何人完成步驟、調整權限，也會收到主管通知 */
+const ADMIN_ROLES = ['店長', '管理員'];
+const isAdmin = st => ADMIN_ROLES.includes(st?.role);
+/* roles 是預設值；在「員工與設定 → 權限」勾選後存在 S.perms，前端與後端都看同一份。店長固定有全部權限，避免所有人都被鎖在外面 */
 const PERMS = {
-  pay: { roles: ['店長', '客服', '禮儀師'], name: '收款與開立電子發票' },
-  refund: { roles: ['店長'], name: '取消案件、退款、作廢發票' },
-  price: { roles: ['店長'], name: '修改價格與商城上架' },
-  staff: { roles: ['店長'], name: '員工、職務、分潤與設備' },
-  roster: { roles: ['店長'], name: '排班、核准劃休、補登打卡、夜間待命' },
-  delLead: { roles: ['店長', '客服'], name: '刪除潛客' },
-  reopen: { roles: ['店長'], name: '重新開啟已結案的案件' },
+  pay: { roles: [...ADMIN_ROLES, '客服', '禮儀師'], name: '收款與開立電子發票' },
+  refund: { roles: ADMIN_ROLES, name: '取消案件、退款、作廢發票' },
+  back: { roles: ADMIN_ROLES, name: '退回上一階段、更正已完成的步驟、變更方案' },
+  reopen: { roles: ADMIN_ROLES, name: '重新開啟已結案的案件' },
+  delLead: { roles: [...ADMIN_ROLES, '客服'], name: '刪除潛客' },
+  customers: { roles: [...ADMIN_ROLES, '客服'], name: '客戶與寵物名單' },
+  price: { roles: ADMIN_ROLES, name: '方案、價格與商城上架' },
+  payout: { roles: ADMIN_ROLES, name: '營運報表與特約商撥款' },
+  roster: { roles: ADMIN_ROLES, name: '排班、班別、核准劃休、補登打卡、夜間待命' },
+  staff: { roles: ADMIN_ROLES, name: '員工、職務、特約商與設備' },
 };
-const can = k => PERMS[k].roles.includes(actor().role);
-const permNote = k => `「${PERMS[k].name}」只有${PERMS[k].roles.join('、')}可以操作`;
+const permRoles = k => S.perms?.[k] || PERMS[k].roles;
+const mayRole = (role, k) => role === '店長' || permRoles(k).includes(role);
+const can = k => mayRole(actor().role, k);
+const permNote = k => `「${PERMS[k].name}」只有${permRoles(k).join('、')}可以操作`;
 /** 當天（傳日期）或該時刻（傳日期時間）是否在班；班表在 roster.js */
 const worksOn = (st, x) => x.length > 10 ? worksAt(st, x, x) : isWork(rosterCode(st, x));
 /** 還在職（leftAt＝離職生效日，那天起不再排班派工） */
@@ -159,6 +169,17 @@ function freeFreezerSlots(exceptId) {
 }
 
 function addLog(c, text, by) { c.log.unshift({ at: nowDT(), by: by ?? actor().name, text }); }
+/** 這個步驟原本排給誰 */
+function assignees(c, step) {
+  const own = c.owners[c.status];
+  const x = { pickup: [c.pickup?.driverId], groom: [c.groom?.groomerId], ceremony: c.ceremony?.staffIds, aqua: [c.aqua?.techId], ret: [c.ret?.driverId] }[step];
+  const ids = (x || []).filter(Boolean); return ids.length ? ids : [own].filter(Boolean);
+}
+/** 完成步驟的紀錄：不是原本負責的人做的，註明是代替誰操作（by 是實際執行的人） */
+function doLog(c, step, text) {
+  const who = assignees(c, step);
+  addLog(c, text + (who.length && !who.includes(actor().id) ? `（代操作，原負責人 ${who.map(staffName).join('、')}）` : ''));
+}
 /** 通知飼主（飼主 LINE 帳號）。沒有 LINE 的飼主送不到：標記起來，提醒員工改用電話告知
  *  extra：{ photos:[照片 id], act:'bone' } 接上後端時，照片和確認按鈕會直接放進 LINE 訊息 */
 function notify(c, msg, extra) {
@@ -372,8 +393,8 @@ function noStaffWhy(role, start, end, caseId, kind) {
   if (!all.length) return [`沒有在職的${role}，請先到「員工與設定」新增`];
   return all.map(s => {
     if (!worksAt(s, start, end)) {
-      const sh = SHIFTS[rosterCode(s, date)];
-      return `${s.name}：${start.slice(11, 16) >= '21:00' ? '當晚沒有排待命' : sh?.work ? `當天是${shiftText(rosterCode(s, date))}，這個時段不在班` : `當天${sh?.name || '沒有排班'}`}`;
+      const sh = shiftOf(s, date);
+      return `${s.name}：${start.slice(11, 16) >= '21:00' ? '當晚沒有排待命' : sh?.work ? `當天是${shiftText(rosterCode(s, date), s.role, date)}，這個時段不在班` : `當天${sh?.name || '沒有排班'}`}`;
     }
     const x = staffConflicts(s.id, start, end, caseId, kind, kind === 'pickup')[0];
     if (x) return `${s.name}：${x.start.slice(11, 16)}–${x.end.slice(11, 16)} 有「${x.c.pet.name}」${EV_LABEL[x.kind]}`;
@@ -408,6 +429,33 @@ function suggestSlot(resType, role, dur, kind, c, fromDate) {
     }
   }
   return null;
+}
+/* 水化機台只看機台本身有沒有空，跟員工下班時間無關；技師另外指派，排不到人也能先鎖機台 */
+/** 找技師：優先整段都在班的人，其次開始時在班的人（做到下班後由值班接手），都沒有回傳 null */
+function pickTech(start, end, caseId) {
+  const full = autoStaff('水化技師', start, end, caseId, 'aqua'); if (full) return full;
+  return S.staff.find(s => s.role === '水化技師' && worksAt(s, start, start) && !staffConflicts(s.id, start, end, caseId, 'aqua').some(e => e.kind !== 'aqua')) || null;
+}
+/** 最近可用的機台時段：先找開始時有技師在班的，兩週內都沒有就回傳最早的空機台 */
+function suggestMachine(c) {
+  const now = new Date(), ms = S.resources.filter(r => r.type === 'machine'); let first = null;
+  for (let d = 0; d < 14; d++) for (let m = 8 * 60; m <= 20 * 60; m += 30) {
+    const start = `${dayOffset(d)}T${pad(Math.floor(m / 60))}:${pad(m % 60)}`; if (parseDT(start) < now) continue;
+    const end = fmtDT(addMin(parseDT(start), DUR.aqua)), r = ms.find(r => !resourceConflicts(r.id, start, end, c.id, 'aqua').length); if (!r) continue;
+    const st = pickTech(start, end, c.id); if (st) return { start, resId: r.id, staffId: st.id };
+    first ??= { start, resId: r.id, staffId: '' };
+  }
+  return first;
+}
+/** 已鎖定的機台，人力上還要注意什麼（只提醒，不擋） */
+function techNotes(c) {
+  const a = c.aqua; if (!a?.start || a.doneAt) return [];
+  const st = staff(a.techId); if (!st) return a.startedAt ? [] : ['還沒有指派技師。可以之後再指派，或由值班人員直接掃碼開始'];
+  const end = fmtDT(addMin(parseDT(a.start), DUR.aqua)), out = [], d = a.start.slice(0, 10), sh = shiftText(rosterCode(st, d), st.role, d);
+  if (!worksAt(st, a.start, a.start)) out.push(`${st.name} 這個時間不在班（${sh}），請改派或安排值班人員`);
+  else if (!worksAt(st, a.start, end)) out.push(`水化到 ${end.slice(11, 16)} 才結束，超過 ${st.name} 的班別（${sh}），請安排值班人員接手`);
+  staffConflicts(st.id, a.start, end, c.id, 'aqua').forEach(e => out.push(`${st.name} 同時段還有「${e.c.pet.name}」${EV_LABEL[e.kind]}`));
+  return out;
 }
 /** 儀式前 1–3 天自動派工美容（優先前一天），都排不到則當天儀式前 */
 function autoGroom(c) {
@@ -467,9 +515,10 @@ function checklist(c) {
       { ok: !!c.aqua?.machineId, t: '鎖定水化機台時段（防撞期）' },
       { ok: !!c.aqua?.startedAt, t: '掃碼核對後開始水化' },
       { ok: !!c.aqua?.doneAt, t: '水化作業完成' },
-      { ok: !!c.bone?.confirmedAt, t: '骨骼確認（現場撿骨／線上確認）' },
-      { ok: c.processing.wash, t: '清洗排列' },
-      { ok: c.processing.grind && c.processing.urn, t: '骨灰磨粉＋掃碼入罐' }];
+      { ok: !!c.processing.wash, t: '清洗與排列' },
+      { ok: !!c.bone?.confirmedAt, t: '家屬確認（現場撿骨／線上確認）' },
+      { ok: !!c.processing.use, t: '選擇骨灰處理方式' },
+      { ok: !!c.processing.urn, t: '掃碼入罐' }];
     case 's5': return [
       { ok: c.subOrders.every(o => o.status === '已交付'), t: '委外紀念品子單全部交付' },
       { ok: !!c.ret?.method && (c.ret.method !== '司機送回' || !!c.ret.driverId), t: '安排返家（司機送回／自取／宅配）' },
@@ -479,6 +528,9 @@ function checklist(c) {
   }
   return [];
 }
+/** 家屬確認之後，骨灰要怎麼處理 */
+const BONE_USE = { grind: '磨成粉', part: '撿取部分完整骨骼', whole: '全部完整撿取' };
+const boneUseText = p => p.use ? BONE_USE[p.use] + (p.use === 'part' && p.keep ? `（保留：${p.keep}）` : '') : '';
 const ADVANCE_LABEL = { lead: '確定服務 → 轉正式建檔', s1: '報價已確認 → 進入接體', s2: '進入美容／儀式', s3: '進入水化', s4: '進入精工／返家', s5: '簽收結案' };
 
 function defaultOwner(c, st) {
@@ -487,7 +539,7 @@ function defaultOwner(c, st) {
   if (st === 's4' && c.aqua?.techId) return c.aqua.techId;
   const role = stage(st)?.role; if (!role) return null;
   const pool = S.staff.filter(s => s.role === role && assignable(s));
-  return (pool.find(s => worksOn(s, today())) || pool[0])?.id || null;
+  return (pool.find(s => worksOn(s, today())) || pool[0] || S.staff.find(s => isAdmin(s) && assignable(s)))?.id || null;   // 沒有這個職務的人時，先由管理職負責
 }
 
 /** 進入下一階段時傳給飼主的 LINE（推進前先給員工看） */
@@ -506,8 +558,11 @@ function advance(c, tell = true) {
   if (c.status === 'lead') assignNumber(c);
   if (next === 's5') syncSubOrders(c);
   if (next === 'closed') {
-    const h = hospital(c.hospitalId);
-    if (h) { const base = planPrice(c); c.share = { hospitalId: h.id, rate: h.share, base, amount: Math.round(base * h.share / 100) }; addLog(c, `轉介醫院分潤：${h.name} ${h.share}% = ${money(c.share.amount)}`, '系統'); }
+    const h = hospital(c.hospitalId), old = c.sharePaid;
+    // 重新開啟前已經撥款的，結案後維持已撥款，不會再算一次
+    if (old && old.hospitalId === c.hospitalId) { c.share = old; addLog(c, `特約商分潤 ${money(old.amount)} 先前已撥款，不重複計算`, '系統'); }
+    else if (h) { c.share = { hospitalId: h.id, amount: h.fee ?? null }; addLog(c, `轉介特約商分潤：${h.name} ${h.fee == null ? '金額還沒設定' : money(h.fee)}`, '系統'); }
+    if (old) c.sharePaid = c.share === old ? null : old;
     c.closedAt = nowDT();
   }
   c.status = next;
@@ -520,18 +575,96 @@ function advance(c, tell = true) {
 /** 結案後發現要補做（紀念品重做、資料更正）：店長重新開啟，回到精工／返家 */
 function reopenCase(c, reason) {
   (c.reopens ??= []).push({ at: nowDT(), by: actor().name, byId: actor().id, reason, closedAt: c.closedAt });
-  if (c.share) addLog(c, `轉介醫院分潤 ${money(c.share.amount)} 先取消，重新結案時再計算`, '系統');
+  if (c.share?.paidAt) { c.sharePaid = c.share; addLog(c, `特約商分潤 ${money(c.share.amount)} 已於 ${nice(c.share.paidAt)} 撥款，重新結案時不會再算一次`, '系統'); }
+  else if (c.share) addLog(c, `特約商分潤${c.share.amount == null ? '' : ' ' + money(c.share.amount)} 先取消，重新結案時再計算`, '系統');
   c.share = null; c.closedAt = null; c.status = 's5';
   if (!assignable(staff(c.owners.s5))) c.owners.s5 = defaultOwner(c, 's5');
   addLog(c, `重新開啟案件（回到「${stage('s5').name}」）・原因：${reason}`);
 }
+/* ---------- 退回階段、把已完成的步驟改回未完成（權限 back；原因必填，寫進 c.backs 與操作紀錄） ---------- */
+const UNDO = {
+  s2: [['pickup', '完成接體', c => c.pickup?.doneAt, c => { c.pickup.doneAt = null; }],
+    ['freezer', '入冰櫃', c => c.freezer?.inAt, c => { c.freezer = null; }]],
+  s3: [['groom', '美容完成', c => c.groom?.doneAt, c => { c.groom.doneAt = null; }],
+    ['ceremony', '告別式完成', c => c.ceremony?.doneAt, c => { c.ceremony.doneAt = null; }]],
+  s4: [['aquaStart', '開始水化', c => c.aqua?.startedAt, c => { c.aqua.startedAt = c.aqua.doneAt = null; backToFreezer(c); }],
+    ['aquaDone', '水化完成', c => c.aqua?.doneAt, c => { c.aqua.doneAt = null; }],
+    ['wash', '清洗與排列', c => c.processing.wash, c => { c.processing.wash = false; }],
+    ['bone', '家屬確認', c => c.bone?.requestedAt || c.bone?.confirmedAt, c => { boneQVoid(c); c.bone = null; }],
+    ['use', '骨灰處理方式', c => c.processing.use, c => { c.processing.use = c.processing.keep = ''; }],
+    ['urn', '掃碼入罐', c => c.processing.urn, c => { c.processing.urn = false; c.processing.urnAt = null; }]],
+  s5: [['scan', '交付前掃碼', c => c.ret?.scanAt, c => { c.ret.scanAt = c.ret.scanBy = null; }],
+    ['ship', '宅配寄出', c => c.ret?.shippedAt, c => { c.ret.shippedAt = null; }],
+    ['sign', '簽收', c => c.sign?.at, c => { c.sign = null; }]],
+};
+const boneQVoid = c => voidTasks(c.id, null, ['boneq']);
+function backToFreezer(c) {
+  if (!c.freezer?.outAt) return;
+  const free = freeFreezerSlots(c.id); if (!free.length) return addLog(c, '冰櫃已滿，沒有自動登記回冰櫃', '系統');
+  if (!free.includes(c.freezer.slot)) { addLog(c, `原本的冰櫃 ${pad(c.freezer.slot)} 號已有人使用，改為 ${pad(free[0])} 號`, '系統'); c.freezer.slot = free[0]; }
+  c.freezer.outAt = null;
+}
+/** 目前階段已完成、可以改回的步驟 */
+const undoable = c => (UNDO[c.status] || []).filter(x => x[2](c));
+/** 改回某一步時，後面已完成的步驟會一起改回 */
+const undoWith = (c, key) => { const l = UNDO[c.status] || [], i = l.findIndex(x => x[0] === key); return i < 0 ? [] : l.slice(i).filter(x => x[2](c)); };
+function undoStep(c, key, reason) {
+  const l = undoWith(c, key); if (!can('back') || !l.length || l[0][0] !== key) return null;
+  const names = l.map(x => x[1]);
+  l.slice().reverse().forEach(x => x[3](c));
+  (c.backs ??= []).push({ at: nowDT(), by: actor().name, byId: actor().id, from: c.status, to: c.status, steps: names, reason });
+  addLog(c, `把「${names.join('」「')}」改回未完成・原因：${reason}`);
+  tellBack(c, `「${names.join('」「')}」改回未完成`, reason);
+  return names;
+}
+const backTargets = c => isDone(c) ? [] : ORDER.slice(1, Math.max(1, stageIdx(c.status)));
+function stepBack(c, to, reason) {
+  if (!can('back') || !backTargets(c).includes(to)) return false;
+  const from = c.status;
+  voidTasks(c.id, null, ['owner:' + from]);
+  c.status = to;
+  if (!assignable(staff(c.owners[to]))) c.owners[to] = defaultOwner(c, to);
+  (c.backs ??= []).push({ at: nowDT(), by: actor().name, byId: actor().id, from, to, reason });
+  addLog(c, `從「${stage(from).name}」退回「${stage(to).name}」・原因：${reason}`);
+  tellBack(c, `退回「${stage(to).name}」`, reason);
+  return true;
+}
+function tellBack(c, what, reason) {
+  const o = c.owners[c.status]; if (!o || o === actor().id) return;
+  staffNotify(o, { kind: 'task', title: `${c.pet.name} ${what}`, body: `${actor().name}：${reason}\n處理完再進入下一階段\n案件 ${c.no}`, caseId: c.id, job: 'owner:' + c.status });
+}
+/** 退回後再次往前時，這個階段的通知飼主之前已經收過 */
+const passedBefore = (c, next) => (c.backs || []).some(b => b.to !== b.from && stageIdx(b.from) >= stageIdx(next));
+
+/* ---------- 特約商分潤 ---------- */
+/** 已結案、有分潤的案件（最新的在前） */
+const shareCases = () => S.cases.filter(c => c.status === 'closed' && c.share).sort((a, b) => b.closedAt.localeCompare(a.closedAt));
+function setSharePaid(c, on) {
+  if (!can('payout') || !c.share || !!c.share.paidAt === on || (on && c.share.amount == null)) return false;
+  const name = hospital(c.share.hospitalId)?.name || '特約商';
+  if (on) Object.assign(c.share, { paidAt: nowDT(), paidBy: actor().name, paidById: actor().id });
+  else { delete c.share.paidAt; delete c.share.paidBy; delete c.share.paidById; }
+  addLog(c, on ? `已撥款特約商分潤：${name} ${money(c.share.amount)}` : `特約商分潤改回待撥款：${name} ${money(c.share.amount)}`);
+  return true;
+}
+/** 設定特約商的固定金額：只影響之後結案的案件；先前因為沒設定而金額空白的案件會補上 */
+function setFee(h, v) {
+  h.fee = v == null ? null : Math.max(0, Math.round(v)); if (h.fee == null) return 0;
+  const l = shareCases().filter(c => c.share.hospitalId === h.id && c.share.amount == null && !c.share.paidAt);
+  l.forEach(c => { c.share.amount = h.fee; addLog(c, `特約商分潤金額補上：${h.name} ${money(h.fee)}`); });
+  return l.length;
+}
+/** 開放選擇的方案（停用的方案只保留給已經選過的案件） */
+const activePlans = () => S.plans.filter(p => !p.off);
+
 /** 換方案（例如經典水化改辦告別式）：價格鎖新方案；已確認過報價的，自動傳新報價請飼主確認 */
-function switchPlan(c, pid, why) {
+function switchPlan(c, pid, why, internal) {   // internal：原因只寫在內部紀錄，不傳給飼主
   const amt = planPrice(c), from = planOf(c)?.name || '—';
   c.planId = pid; snapPlan(c);
   addLog(c, `方案「${from}」改為「${planOf(c).name}」（${why}）：${money(amt)} → ${money(planPrice(c))}`);
   if (c.quoteConfirmed && quoteChanged(c)) {
-    notify(c, `因為${why}，${c.pet.name}的方案改為「${planOf(c).name}」，方案金額 ${money(c.quote.planAmt)} → ${money(planPrice(c))}，目前合計 ${money(billTotal(c))}。請回覆確認，謝謝您。`);
+    if (c.ceremony) delete c.ceremony.keepPlan;
+    notify(c, `${internal ? '' : `因為${why}，`}${c.pet.name}的方案改為「${planOf(c).name}」，方案金額 ${money(c.quote.planAmt)} → ${money(planPrice(c))}，目前合計 ${money(billTotal(c))}。請回覆確認，謝謝您。`);
     c.quoteResentAt = nowDT();
   } else c.quoteResentAt = null;
 }
@@ -543,7 +676,7 @@ function newCase(p = {}) {
     pet: { name: '', species: '狗', breed: '', weight: 0, birth: '', passed: today() },
     source: '電話', hospitalId: '', planId: '', addons: [], note: '', quoteConfirmed: false,
     owners: {}, pickup: null, freezer: null, ceremony: null, groom: null,
-    aqua: null, bone: null, processing: { wash: false, grind: false, urn: false },
+    aqua: null, bone: null, processing: { wash: false, use: '', keep: '', urn: false },
     subOrders: [], ret: null, sign: null, share: null, closedAt: null,
     payments: [], invoices: [], photos: [], log: [], notices: [], memorial: { messages: [], review: false, cover: null },
   }, p);
@@ -567,6 +700,13 @@ function ensureCaseState() {
     c.memorial.messages.forEach(m => { m.id ??= uid(); });
   });
   S.staff.forEach(s => { if (s.role === '管理者') s.role = '店長'; });
+  S.perms ??= {};
+  S.hospitals.forEach(h => { h.fee ??= null; });   // 舊的百分比換不出談妥的金額，留空請店長填
+  S.cases.forEach(c => {
+    if (c.source === '醫院轉介') c.source = '特約商轉介';
+    if (c.processing.grind && !c.processing.use) c.processing.use = 'grind';   // 舊流程一律磨粉
+    c.processing.use ??= '';
+  });
   S.cases.forEach(c => {
     if (c.planSnap && c.planSnap.cer === undefined) { const p = plan(c.planSnap.id); c.planSnap.cer = p?.cer ?? 0; c.planSnap.slides = !!p?.slides; }
     if (/\D/.test(c.customer.phone || '')) c.customer.phone = normPhone(c.customer.phone);
@@ -618,9 +758,9 @@ function seed() {
     ],
     freezerSlots: 12,
     hospitals: [
-      { id: 'hp1', name: '安心動物醫院', share: 10 },
-      { id: 'hp2', name: '毛孩家動物醫院', share: 8 },
-      { id: 'hp3', name: '綠野貓狗專科', share: 12 },
+      { id: 'hp1', name: '安心動物醫院', fee: 800 },
+      { id: 'hp2', name: '毛孩家動物醫院', fee: 600 },
+      { id: 'hp3', name: '綠野貓狗專科', fee: 1200 },
     ],
     plans: [
       { id: 'p1', name: '經典水化', base: 6800, baseKg: 5, perKg: 400, desc: '個別水化、骨骼確認、標準骨灰罐，不含告別式' },
@@ -662,7 +802,7 @@ function seed() {
   // 2. 接體（同日同時段兩點併車）
   const doudou = mk({ status: 's2', source: 'LINE', createdAt: T(0, '08:40'), customer: { name: '陳太太', phone: '0921555666', line: 'chen_dd', address: '台北市大安區和平東路二段 50 號' }, pet: { name: '豆豆', species: '狗', breed: '柴犬', weight: 8.5 }, planId: 'p1', quoteConfirmed: true, pickup: { date: D(0), slot: 'pm', address: '台北市大安區和平東路二段 50 號', driverId: 'u2' }, owners: { s1: 'u1', s2: 'u2' } });
   addAddon(doudou, 'a4');
-  const xiaohei = mk({ status: 's2', source: '醫院轉介', hospitalId: 'hp2', createdAt: T(0, '10:05'), customer: { name: '黃先生', phone: '0955777888', line: '', address: '台北市信義區松仁路 90 號' }, pet: { name: '小黑', species: '狗', breed: '拉不拉多', weight: 28 }, planId: 'p2', quoteConfirmed: true, pickup: { date: D(0), slot: 'pm', address: '毛孩家動物醫院（信義店）', driverId: 'u2' }, owners: { s1: 'u1', s2: 'u2' } });
+  const xiaohei = mk({ status: 's2', source: '特約商轉介', hospitalId: 'hp2', createdAt: T(0, '10:05'), customer: { name: '黃先生', phone: '0955777888', line: '', address: '台北市信義區松仁路 90 號' }, pet: { name: '小黑', species: '狗', breed: '拉不拉多', weight: 28 }, planId: 'p2', quoteConfirmed: true, pickup: { date: D(0), slot: 'pm', address: '毛孩家動物醫院（信義店）', driverId: 'u2' }, owners: { s1: 'u1', s2: 'u2' } });
 
   // 3. 儀式：已鎖定明天告別式
   const qiuqiu = mk({ status: 's3', source: 'LINE', createdAt: T(-2, '14:00'), customer: { name: '王小姐', phone: '0910101010', line: 'wang.qq', address: '台北市中山區民生東路三段 8 號' }, pet: { name: '球球', species: '狗', breed: '貴賓', weight: 6, birth: '2012-05-01' }, planId: 'p2', quoteConfirmed: true,
@@ -682,7 +822,7 @@ function seed() {
   const buding = mk({ status: 's4', source: '官網', createdAt: T(-3, '09:00'), customer: { name: '張同學', phone: '0977333444', line: 'zhang_bd', address: '台北市文山區木柵路 10 號' }, pet: { name: '布丁', species: '兔', breed: '垂耳兔', weight: 1.8 }, planId: 'p1', quoteConfirmed: true,
     pickup: { date: D(-3), slot: 'am', address: '台北市文山區木柵路 10 號', driverId: 'u3', doneAt: T(-3, '10:40') }, freezer: { slot: 8, inAt: T(-3, '11:30'), outAt: T(-1, '13:05') },
     ceremony: { type: '不儀式' }, aqua: { machineId: 'm1', start: T(-1, '13:00'), techId: 'u7', startedAt: T(-1, '13:05'), doneAt: T(-1, '17:00') },
-    bone: { method: '線上', requestedAt: T(-1, '17:30') }, owners: { s1: 'u1', s2: 'u3', s3: 'u5', s4: 'u7' } });
+    bone: { method: '線上', requestedAt: T(-1, '17:30') }, processing: { wash: true, use: '', keep: '', urn: false }, owners: { s1: 'u1', s2: 'u3', s3: 'u5', s4: 'u7' } });
   addAddon(buding, 'a1'); addAddon(buding, 'a7', 1, true);
   photo(buding, '安置照', 330, T(-3, '11:35')); photo(buding, '骨骼排列', 45, T(-1, '17:25'));
   payAll(buding, '轉帳', T(-2, '10:00'));
@@ -697,12 +837,12 @@ function seed() {
   payAll(xiaomi, '刷卡', T(-1, '11:40'));
 
   // 5. 精工返家
-  const kele = mk({ status: 's5', source: '醫院轉介', hospitalId: 'hp1', createdAt: T(-8, '12:00'), customer: { name: '吳先生', phone: '0939000111', line: 'wu.cola', address: '台北市松山區八德路四段 66 號' }, pet: { name: '可樂', species: '狗', breed: '黃金獵犬', weight: 30 }, planId: 'p3', quoteConfirmed: true,
+  const kele = mk({ status: 's5', source: '特約商轉介', hospitalId: 'hp1', createdAt: T(-8, '12:00'), customer: { name: '吳先生', phone: '0939000111', line: 'wu.cola', address: '台北市松山區八德路四段 66 號' }, pet: { name: '可樂', species: '狗', breed: '黃金獵犬', weight: 30 }, planId: 'p3', quoteConfirmed: true,
     pickup: { date: D(-8), slot: 'pm', address: '安心動物醫院', driverId: 'u2', doneAt: T(-8, '14:30') }, freezer: { slot: 3, inAt: T(-8, '15:30'), outAt: T(-5, '09:05') },
     ceremony: { type: '告別式', start: T(-6, '15:00'), hallId: 'h1', staffIds: ['u6', 'u5'], checklist: { photo: true, slides: true, props: true }, doneAt: T(-6, '16:30') },
     groom: { start: T(-7, '10:00'), groomerId: 'u4', doneAt: T(-7, '11:00') },
     aqua: { machineId: 'm1', start: T(-5, '09:00'), techId: 'u7', startedAt: T(-5, '09:05'), doneAt: T(-5, '13:00') },
-    bone: { method: '現場', requestedAt: T(-5, '13:30'), confirmedAt: T(-5, '14:00') }, processing: { wash: true, grind: true, urn: true },
+    bone: { method: '現場', requestedAt: T(-5, '13:30'), confirmedAt: T(-5, '14:00') }, processing: { wash: true, use: 'grind', keep: '', urn: true },
     ret: { method: '司機送回', start: T(2, '10:00'), driverId: 'u3' }, owners: { s1: 'u1', s2: 'u2', s3: 'u6', s4: 'u7', s5: 'u8' } });
   addAddon(kele, 'a3'); addAddon(kele, 'a5');
   photo(kele, '告別式', 20, T(-6, '15:30'));
@@ -714,18 +854,18 @@ function seed() {
   // 已結案（本月與上月，供報表）
   const closedSeed = [
     ['阿福', '狗', '米克斯', 12, 'p1', 'hp1', -3, '現金', 'LINE'], ['Mochi', '貓', '布偶貓', 6, 'p2', '', -6, 'LINE Pay', '官網'],
-    ['旺財', '狗', '柯基', 13, 'p3', 'hp2', -10, '刷卡', '醫院轉介'], ['花花', '貓', '三花', 3.5, 'p1', '', -15, '轉帳', 'AI客服'],
+    ['旺財', '狗', '柯基', 13, 'p3', 'hp2', -10, '刷卡', '特約商轉介'], ['花花', '貓', '三花', 3.5, 'p1', '', -15, '轉帳', 'AI客服'],
     ['Bobo', '狗', '法鬥', 11, 'p2', 'hp1', -33, '刷卡', 'LINE'], ['糖糖', '鼠', '黃金鼠', 0.2, 'p1', '', -38, '現金', '電話'],
-    ['大胖', '貓', '橘貓', 7.8, 'p2', 'hp3', -45, '刷卡', '醫院轉介'],
+    ['大胖', '貓', '橘貓', 7.8, 'p2', 'hp3', -45, '刷卡', '特約商轉介'],
   ];
   closedSeed.forEach(([name, sp, br, w, pl, hp, off, method, src], i) => {
     const c = mk({ status: 'closed', source: src, hospitalId: hp, createdAt: T(off - 5, '10:00'), customer: { name: ['蘇小姐', '何先生', '楊太太', '羅先生', '高小姐', '江同學', '謝先生'][i], phone: '09' + pad(10000000 + i * 1234567, 8).slice(0, 8), line: '', address: '台北市' }, pet: { name, species: sp, breed: br, weight: w }, planId: pl, quoteConfirmed: true,
       pickup: { date: D(off - 5), slot: 'am', address: '台北市', driverId: 'u2', doneAt: T(off - 5, '11:00') }, freezer: { slot: 1 + i, inAt: T(off - 5, '12:00'), outAt: T(off - 3, '09:00') },
       ceremony: { type: pl === 'p1' ? '不儀式' : '告別式' }, aqua: { machineId: 'm' + (1 + i % 2), start: T(off - 3, '09:00'), techId: 'u7', startedAt: T(off - 3, '09:00'), doneAt: T(off - 3, '13:00') },
-      bone: { method: i % 2 ? '線上' : '現場', confirmedAt: T(off - 3, '15:00') }, processing: { wash: true, grind: true, urn: true }, ret: { method: RET_METHODS[i % 3] }, sign: { at: T(off, '11:00'), by: '飼主' } });
+      bone: { method: i % 2 ? '線上' : '現場', confirmedAt: T(off - 3, '15:00') }, processing: { wash: true, use: 'grind', keep: '', urn: true }, ret: { method: RET_METHODS[i % 3] }, sign: { at: T(off, '11:00'), by: '飼主' } });
     if (i % 2 === 0) addAddon(c, 'a1'); if (i % 3 === 0) addAddon(c, 'a4'); if (i === 2) addAddon(c, 'a9');
     payAll(c, method, T(off - 3, '08:30'));
-    const h = hospital(hp); if (h) { const base = planPrice(c); c.share = { hospitalId: h.id, rate: h.share, base, amount: Math.round(base * h.share / 100) }; }
+    const h = hospital(hp); if (h) c.share = { hospitalId: h.id, amount: h.fee, ...(off < -20 ? { paidAt: T(off + 7, '10:00'), paidBy: '鄭店長', paidById: 'u9' } : {}) };
     c.closedAt = T(off, '11:00');
     c.memorial.messages.push({ name: '家人', text: `${name}，謝謝你陪我們走過這些年。`, at: T(off, '20:00'), id: uid() });
   });
