@@ -5,6 +5,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { createEngine } from './engine.gen.js';
 import { LineClient, text, card, post, link } from './line.js';
 import { staffEvent, ownerEvent } from './bot.js';
+import { backupNow, dailyBackup, backupList, backupFile, restore } from './backup.js';
 
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // 不含容易看錯的 I O 0 1
 const code6 = () => [...randomBytes(6)].map(b => ALPHA[b % 32]).join('');
@@ -48,6 +49,7 @@ export class Ops extends DurableObject {
     this.E = createEngine();
     this.rev = +(this.meta('rev') || 0);
     this.reload();
+    if (!this.meta('born')) this.meta('born', this.docs.size ? 1 : Date.now());   // 資料庫建立的時間；比備份還新，代表原本的資料庫已經沒了
     if (this.docs.size) { this.E.ensureRosterState(); this.E.ensureCaseState(); this.commit(true); }   // 更新程式後，舊資料補上新欄位
     if (!this.docs.size) {
       const E = this.E; E.seed();
@@ -316,6 +318,20 @@ export class Ops extends DurableObject {
     return { staff, owner, fails, wait: this.one("SELECT count(*) n FROM outbox WHERE status='wait'").n };
   }
 
+  /* ---------- 備份 ---------- */
+  bkNo(sess) { const me = this.auth(sess); return !me ? { status: 401 } : this.E.isAdmin(me) ? null : { status: 403, why: '只有店長和管理員可以管理備份' }; }
+  async backups(sess) { return this.bkNo(sess) || backupList(this); }
+  async backupFile(sess, k) { return this.bkNo(sess) ? null : backupFile(this, k); }
+  async backupDo(sess, { act, k }) {
+    const no = this.bkNo(sess); if (no) return no;
+    if (act === 'restore') return restore(this, String(k), this.auth(sess).name);
+    if (act !== 'now') return { status: 400 };
+    if (!this.env.BACKUP) return { status: 400, why: '備份空間還沒設定' };
+    if (this.backing) return { status: 409, why: '正在備份，請等一下再試' };
+    this.backing = true;
+    try { return { ok: true, ...await backupNow(this, 'manual') }; } catch (e) { console.error('backup', e.stack); return { status: 400, why: '備份沒有成功，請稍後再試' }; } finally { this.backing = false; }
+  }
+
   /* ---------- LINE 事件與排程 ---------- */
   async handle(acct, events, origin) {
     if (origin?.startsWith('https:') && !this.env.PUBLIC_URL && this.meta('origin') !== origin) this.meta('origin', origin);
@@ -343,5 +359,6 @@ export class Ops extends DurableObject {
     ['codes', 'pending', 'tries', 'tokens', 'sessions'].forEach(t => this.sql.exec(`DELETE FROM ${t} WHERE exp<?`, now));
     this.sql.exec('DELETE FROM seen WHERE at<?', now - 3 * DAY);
     await this.flush();
+    await dailyBackup(this); await this.flush();
   }
 }

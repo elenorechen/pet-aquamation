@@ -19,11 +19,20 @@ GitHub Pages 上的示範版不會連到這裡，資料仍然只在瀏覽器裡�
 
 **沒送到怎麼辦**：暫時連不上會用同一個重試鍵重送（最多 5 次）；額度用完、被封鎖或還沒連結，會在案件上標成「要改用電話告知」。
 
+## 備份與還原
+
+- 每天凌晨 3 點後自動備份到另一個儲存空間（R2 `pet-aquamation-backup`），保留 35 天；每月另留一份，保留約一年。照片也會備份。超過 30 小時沒有成功，店長和管理員會收到 LINE。
+- 店長、管理員在「員工與設定 → 備份」可以立即備份、下載、還原。還原前會先備份現在的資料。
+- **資料庫整個不見時**：重新部署後，用新的 `SETUP_CODE` 綁定店長登入，再到備份頁還原。這種情況會連 LINE 連結一起還原。
+- 只有下載的檔案時：`npx wrangler r2 object put pet-aquamation-backup/manual/restore-file.json.gz --file 檔案 --remote`，再到備份頁還原。
+- 另外 Cloudflare 本身保留 Durable Object 30 天內任一時間點（PITR），需要寫程式呼叫 `onNextSessionRestoreBookmark`，畫面上沒有。
+- 沒有備份的：登入狀態、還沒使用的連結碼、LINE 金鑰（要自己保管）。
+
 ## 還沒做
 
 - 飼主網頁（進度頁、商城、紀念頁）還沒接到後端
 - 電子發票、LINE Pay 都還是模擬的。系統裡的發票號碼只是內部紀錄，正式發票要另外開
-- 自動備份、操作紀錄防竄改
+- 操作紀錄防竄改
 
 ## 設定 LINE（只有帳號持有人能做）
 
@@ -49,6 +58,7 @@ npx wrangler secret put STAFF_ACCESS_TOKEN
 npx wrangler secret put OWNER_CHANNEL_SECRET
 npx wrangler secret put OWNER_ACCESS_TOKEN
 npx wrangler secret put SETUP_CODE
+npx wrangler r2 bucket create pet-aquamation-backup
 npx wrangler deploy
 ```
 

@@ -1184,7 +1184,9 @@ function viewReports(tab) {
 
 /* ---------- 班表與設定 ---------- */
 function viewSettings(tab) {
-  if (!['hospitals', 'places', 'perms'].includes(tab)) tab = '';
+  const bk = LIVE && isAdmin(actor());   // 備份只有正式版的店長和管理員看得到
+  if (!['hospitals', 'places', 'perms', ...(bk ? ['backup'] : [])].includes(tab)) tab = '';
+  if (tab === 'backup') setTimeout(liveBackup);
   const srow = (s, i) => `<tr class="${isActive(s) ? '' : 'off'}"><td><input class="strong" value="${esc(s.name)}" aria-label="姓名" style="width:110px" onchange="S.staff[${i}].name=this.value;save();render()">${s.leftAt ? isActive(s) ? ` <span class="badge amber">${s.leftAt.slice(5)} 起離職</span>` : ` <span class="badge">${s.leftAt} 離職</span>` : ''}</td>
         <td><select aria-label="職務" onchange="A.setRole(${i},this.value)">${ROLES.map(r => opt(r, r, s.role)).join('')}</select></td>
         ${LIVE ? `<td class="nowrap">${liveStaffLine(s)}</td>` : ''}<td class="nowrap" style="text-align:right">${s.leftAt ? `<button class="btn sec sm" onclick="A.staffBack('${s.id}')">恢復在職</button>` : `<button class="linkbtn" onclick="A.staffLeave('${s.id}')">離職停用</button>`}</td></tr>`;
@@ -1200,12 +1202,13 @@ function viewSettings(tab) {
     places: () => `<div class="card"><h3>機台與禮廳<span class="sp"></span><button class="btn sec sm" onclick="S.resources.push({id:'m'+uid(),name:'水化機 新',type:'machine'});save();render()">＋ 水化機</button><button class="btn sec sm" onclick="S.resources.push({id:'h'+uid(),name:'禮廳 新',type:'hall'});save();render()">＋ 禮廳</button></h3>
         <table class="quiet">${S.resources.map((r, i) => `<tr><td>${ico(r.type === 'machine' ? 'drop' : 'candle')} <input class="strong" value="${esc(r.name)}" aria-label="名稱" onchange="S.resources[${i}].name=this.value;save()"></td><td class="muted">${r.type === 'machine' ? '水化機' : '禮廳'}</td></tr>`).join('')}</table></div>
       <div class="card"><h3>${ico('snow')} 冰櫃</h3><label class="row">總格數 <input type="number" min="1" value="${S.freezerSlots}" style="width:70px" onchange="A.setFreezerSlots(this.value)"><span class="muted small">目前使用 ${S.freezerSlots - freeFreezerSlots().length} 格</span></label></div>`,
+    backup: () => '<div id="bkBox"><div class="card muted">讀取中…</div></div>',
     perms: () => `<div class="card"><div class="tscroll"><table class="permt"><tr><th>操作</th><th>可以操作的職務</th></tr>${Object.entries(PERMS).map(([k, p]) => `<tr><td>${p.name}</td><td><div class="permchips">${ROLES.map(r => `<label class="${mayRole(r, k) ? 'on' : ''}" ${r === '店長' ? 'title="店長固定有全部權限"' : ''}><input type="checkbox" ${mayRole(r, k) ? 'checked' : ''} ${r === '店長' ? 'disabled' : ''} onchange="A.setPerm('${k}','${r}',this.checked)"> ${r}</label>`).join('')}</div></td></tr>`).join('')}</table></div>
       <ul class="small muted" style="margin:8px 0 0;padding-left:18px"><li>勾選後馬上生效。店長固定有全部權限；只有店長和管理員可以改這一頁。</li><li>店長和管理員可以代替負責人完成每個步驟，操作紀錄會寫實際操作的人，並註明原負責人。</li><li>推進案件、派工、上傳照片、打卡、劃休，所有員工都可以做。</li>${LIVE ? '' : '<li>原型用右上角「登入身分」切換；正式版每個人用自己的帳號登入。</li>'}</ul></div>`,
   }[tab]();
   return adminShell('settings', `
     <div class="page-head"><div><h1>員工與設定</h1></div></div>
-    ${tabs('settings', tab, [['', '員工'], ['hospitals', '轉介特約商'], ['places', '場地與冰櫃'], ['perms', '權限']])}
+    ${tabs('settings', tab, [['', '員工'], ['hospitals', '轉介特約商'], ['places', '場地與冰櫃'], ['perms', '權限'], ...(bk ? [['backup', '備份']] : [])])}
     ${tab === 'perms' ? isAdmin(actor()) ? '' : `<div class="infobox">${ico('lock')} 只有店長和管理員可以調整權限</div>` : roBanner('staff', `這頁只能檢視。${permNote('staff')}`)}
     <fieldset class="plain" ${(tab === 'perms' ? isAdmin(actor()) : can('staff')) ? '' : 'disabled'}>${body}</fieldset>`);
 }

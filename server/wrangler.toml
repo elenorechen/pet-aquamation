@@ -26,6 +26,11 @@ PUBLIC_URL = ""
 name = "OPS"
 class_name = "Ops"
 
+# 自動備份存在另一個儲存空間（第一次部署前要先建立：npx wrangler r2 bucket create pet-aquamation-backup）
+[[r2_buckets]]
+binding = "BACKUP"
+bucket_name = "pet-aquamation-backup"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Ops"]

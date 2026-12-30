@@ -131,3 +131,36 @@ async function liveStatus() {
     <div class="arow"><span class="dot ${no.length ? 'amber' : 'green'}"></span><b>員工綁定</b><span class="t">${act.length - no.length}／${act.length} 人${no.length ? `<div class="small muted">還沒：${no.map(s => esc(s.name)).join('、')}</div>` : ''}</span>${no.length ? '<a class="btn sec sm" href="#/settings">去綁定</a>' : ''}</div>
     ${r.fails.length ? `<h4>近 7 天沒送到</h4>${r.fails.map(f => `<div class="arow"><span class="dot red"></span><span class="t">${f.acct === 'staff' ? '員工' : '飼主'}・${esc(f.err)}</span><b>${f.n} 則</b></div>`).join('')}` : ''}${r.wait ? `<p class="small muted">${r.wait} 則等待重送</p>` : ''}`;
 }
+
+/* ---------- 備份 ---------- */
+const BK_KIND = { daily: '每日', monthly: '每月', manual: '手動', before: '還原前' };
+const bkTime = ms => new Date(ms + 288e5).toISOString().slice(0, 16).replace('T', ' ');   // 台北時間
+async function liveBackup() {
+  const r = await api('backup').catch(() => null), el = $('#bkBox'); if (!el) return;
+  if (!r || r.status !== 200) { el.innerHTML = '<div class="card">讀取失敗，請重新整理</div>'; return; }
+  if (!r.set) { el.innerHTML = '<div class="warnbox">備份空間還沒設定，目前沒有自動備份</div>'; return; }
+  const late = !r.at || Date.now() - r.at > 30 * 36e5, row = x => `<tr><td class="nowrap">${bkTime(x.at)}</td><td>${BK_KIND[x.k.split('/')[0]]}</td><td class="num">${x.cases} 件</td><td class="nowrap" style="text-align:right"><a class="linkbtn" href="/api/backup/file?k=${encodeURIComponent(x.k)}" download>下載</a> <button class="linkbtn" onclick="A.bkRestore('${x.k}',${x.at},${x.cases})">還原</button></td></tr>`;
+  const table = l => `<div class="tscroll"><table class="quiet"><tr><th>時間</th><th>種類</th><th class="num">案件</th><th></th></tr>${l.map(row).join('')}</table></div>`;
+  el.innerHTML = `<div class="card"><h3>自動備份 <span class="sp"></span><button class="btn sec sm" id="bkNow" onclick="A.bkNow()">立即備份</button></h3>
+      <div class="arow"><span class="dot ${late ? 'red' : 'green'}"></span><b>${r.at ? `最後備份 ${bkTime(r.at)}` : '還沒有備份'}</b><span class="t">${r.left ? '照片還在備份中' : r.photos ? `含 ${r.photos} 張照片` : ''}</span></div>
+      ${r.err ? `<div class="warnbox small">最近一次備份沒有成功（${bkTime(r.errAt)}），系統每 10 分鐘會再試一次</div>` : ''}
+      ${r.restored ? `<div class="small muted">${bkTime(r.restored.at)} 由 ${esc(r.restored.by)} 還原成 ${bkTime(r.restored.from)} 的資料</div>` : ''}</div>
+    <div class="card"><h3>備份清單</h3>${r.items.length ? table(r.items.slice(0, 10)) : '<div class="empty">還沒有備份</div>'}${r.items.length > 10 ? `<details class="mini"><summary>較早的 ${r.items.length - 10} 份</summary>${table(r.items.slice(10))}</details>` : ''}
+      <ul class="small muted" style="margin:8px 0 0;padding-left:18px"><li>每天凌晨 3 點後自動備份，保留 35 天；每個月另外留一份，保留一年。</li><li>下載的檔案有所有飼主的姓名、電話和地址，請存在安全的地方，不要用 LINE 傳。檔案不含照片。</li></ul></div>`;
+}
+A.bkNow = async () => { $('#bkNow').disabled = true; const r = await api('backup', { act: 'now' }).catch(() => ({})); toast(r.ok ? '已備份' : r.why || '備份沒有成功，請稍後再試', r.ok ? 'check' : 'alert'); liveBackup(); };
+A.bkRestore = (k, at, n) => openModal(`<h2>還原備份</h2><p>整個系統會回到 <b>${bkTime(at)}</b> 的樣子（${n} 件案件）。</p>
+  <div class="warnbox">這個時間之後新增的案件、收款、打卡和修改都會不見，所有人都會受影響。</div>
+  <ul class="small muted" style="padding-left:18px"><li>還原前會先把現在的資料備份一份，標示「還原前」，反悔時可以再還原回來。</li><li>員工名單、權限和 LINE 連結維持現在的樣子，不會跟著還原。</li><li>舊的通知不會再傳一次。</li></ul>
+  <label class="fld"><span>確定的話，請輸入「還原」</span><input id="bkOk" autocomplete="off"></label>
+  <div class="row end" style="margin-top:12px"><button class="btn sec" onclick="closeModal()">取消</button><button class="btn" id="bkGo" onclick="A.bkRestoreGo('${k}')">還原</button></div>`);
+A.bkRestoreGo = async k => {
+  if ($('#bkOk').value.trim() !== '還原') return toast('請輸入「還原」兩個字', 'alert');
+  if (Sync.dirty || Sync.busy) return toast('還有修改正在儲存，請稍等一下', 'alert');
+  $('#bkGo').disabled = true; $('#bkGo').textContent = '還原中…';
+  const r = await api('backup', { act: 'restore', k }).catch(() => ({ why: '還原沒有完成，請重新整理後確認資料' }));
+  if (!r.ok) { closeModal(); return toast(r.why || '還原沒有成功', 'alert'); }
+  if (r.relogin) alert('資料已還原。員工的 LINE 連結也一起還原了，請重新登入。');
+  if (r.lost) alert(`資料已還原，但有 ${r.lost} 張照片找不到`);
+  location.reload();
+};

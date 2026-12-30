@@ -27,6 +27,11 @@ export default {
 
     if (req.method === 'GET' && p === '/api/state') return json(await ops(env).state(sess, +url.searchParams.get('since') || 0));
     if (req.method === 'GET' && p === '/api/line') return json(await ops(env).lineStatus(sess));
+    if (req.method === 'GET' && p === '/api/backup') return json(await ops(env).backups(sess));
+    if (req.method === 'GET' && p === '/api/backup/file') {
+      const k = url.searchParams.get('k') || '', r = await ops(env).backupFile(sess, k);
+      return r ? new Response(r, { headers: { 'Content-Type': 'application/gzip', 'Content-Disposition': `attachment; filename="backup-${k.replace('/', '-')}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } }) : new Response('not found', { status: 404 });
+    }
     if (req.method !== 'POST') return json({ status: 404 });
     // 擋跨站請求：只收同源、JSON 的 POST
     const o = req.headers.get('Origin'); if ((o && o !== url.origin) || !req.headers.get('Content-Type')?.startsWith('application/json')) return json({ status: 403 });
@@ -38,6 +43,7 @@ export default {
       case '/api/login': { const r = await ops(env).login(b.token); return r.session ? json({ ok: true }, { 'Set-Cookie': cookie(url, r.session, 30 * 86400) }) : json(r); }
       case '/api/logout': await ops(env).logout(sess); return json({ ok: true }, { 'Set-Cookie': cookie(url, '', 0) });
       case '/api/code': return json(await ops(env).makeCode(sess, b.kind, b.id));
+      case '/api/backup': return json(await ops(env).backupDo(sess, b));
       case '/api/unlink': return json(await ops(env).unlink(sess, b.kind, b.ref));
     }
     return json({ status: 404 });
